@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import { Updater, fmPorts, singlePair } from './lib/fm1ota.js?v=2';
-import { verifyPackage } from './verify.js?v=4';
-import { readReleaseManifest, loadVerifiedRelease } from './releases.js?v=3';
-import { t, onLang } from './i18n.js?v=2';
+import { verifyPackage } from './verify.js?v=5';
+import { readReleaseManifest, loadVerifiedRelease } from './releases.js?v=4';
+import { t, onLang } from './i18n.js?v=3';
 import { readDeviceLog, lastDisconnect } from './diag.js?v=1';
 const $ = id => document.getElementById(id);
 let midi, updater, connected, meta, image, writing = false, loading = false;
@@ -27,6 +27,7 @@ function status(key, percent, vars) {
 function refresh() {
   $('connect').disabled = !supported || writing || loading;
   $('ports').disabled = !midi || writing || loading;
+  $('download-fw').disabled = writing || loading;
   $('load').disabled = !meta || writing || loading;
   $('file').disabled = !meta || writing || loading;
   $('ack').disabled = writing;
@@ -89,6 +90,30 @@ function packageReady(name){
   status('st.verified',0);
   log(`Verified ${meta.product}, SHA-256 ${meta.sha256}`);
 }
+// Standalone download. Leave the installer selection and device untouched.
+$('download-fw').addEventListener('click',async()=>{
+  if(writing || loading)return;
+  loading=true;refresh();
+  show('download-status','st.downloading');
+  try{
+    const release=await loadVerifiedRelease(location.href);
+    const version=release.meta.version?.match(/\b\d+\.\d+\.\d+\b/)?.[0];
+    const name='noct-'+(version || release.meta.product)+'.fwsc';
+    const a=document.createElement('a');
+    const url=URL.createObjectURL(new Blob([release.raw],{type:'application/octet-stream'}));
+    try{
+      a.href=url;a.download=name;
+      document.body.appendChild(a);a.click();
+      show('download-status','st.downloaded',{name});
+    }finally{
+      a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+  }catch(e){
+    delete shown['download-status'];
+    $('download-status').textContent=e.message || String(e);
+  }finally{loading=false;refresh();}
+});
 $('load').addEventListener('click',async()=>{
   loading=true;image=null;$('error').textContent='';refresh();
   status('st.downloading',0);

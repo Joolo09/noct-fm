@@ -39,7 +39,7 @@ assert.equal(manifest.schema,1);assert.deepEqual(manifest.builds,[]);
 const html=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
 assert.match(html,/id="install" disabled/);
 assert.match(html,/id="ack" type="checkbox"/);
-assert.match(html,/installer\.js\?v=5/);
+assert.match(html,/installer\.js\?v=6/);
 assert.match(html,/id="read-log" class="secondary" disabled/);
 
 // Read-only Bluetooth diagnostics: log frames and the newest disconnect reason.
@@ -141,6 +141,7 @@ globalThis.isSecureContext=true;
 globalThis.navigator ??= {};
 navigator.requestMIDIAccess=async()=>{throw new Error('USB must not be accessed by Load');};
 globalThis.addEventListener=()=>{};
+const fetchBlob=globalThis.fetch;
 globalThis.fetch=fetchCurrent;
 current=oldBuild;
 await import('../site/installer.js?stale-page-regression');
@@ -151,4 +152,28 @@ assert.ok(elements.get('build').textContent.includes(newBuild.meta.version));
 assert.ok(elements.get('package').textContent.includes(newBuild.meta.product));
 assert.equal(elements.get('error').textContent,'');
 assert.match(elements.get('status').textContent,/Package verified/);
+// The download is independent from Web MIDI and uses all identity bytes.
+assert.match(html,/id="download-fw"/);
+const downloads=[];
+document.body={appendChild(){}};
+document.createElement=tag=>{
+  assert.equal(tag,'a');
+  return {click(){downloads.push({name:this.download,bytes:fetchBlob(this.href).then(r=>r.arrayBuffer())});},remove(){}};
+};
+const getFile=elements.get('download-fw');
+assert.equal(getFile.disabled,false);
+const prior=elements.get('package').textContent;
+current=oldBuild;
+current.meta.version='NOCT AFTERGLOW 0.7.0 / USB';
+await getFile.listeners.get('click')();
+assert.equal(downloads.length,1);
+assert.equal(downloads[0].name,'noct-0.7.0.fwsc');
+assert.deepEqual(new Uint8Array(await downloads[0].bytes),oldBuild.raw);
+assert.equal(elements.get('package').textContent,prior);
+assert.equal(elements.get('install').disabled,true);
+current.raw[100]^=1;
+await getFile.listeners.get('click')();
+assert.equal(downloads.length,1);
+assert.match(elements.get('download-status').textContent,/SHA-256/);
+assert.equal(getFile.disabled,false);
 console.log('Installer checks passed: page reload-free upgrade, package integrity, deployment races, cache isolation, bounded retries, URL validation and MIDI encoding.');

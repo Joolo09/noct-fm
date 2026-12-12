@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { productOf, logicalImage } from './lib/fm1pkg.js';
-import { t } from './i18n.js?v=2';
+import { t } from './i18n.js?v=3';
 export async function verifyPackage(raw, meta) {
   if (!meta || !/^FM-1_90625\d+$/.test(meta.product) || !/^[a-f0-9]{64}$/.test(meta.sha256))
     throw new Error(t('err.meta'));

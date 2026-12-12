@@ -21,6 +21,10 @@ section.hero{border-top:0}
 h1{font-size:clamp(34px,4.6vw,54px);line-height:1.08;letter-spacing:-1.5px;margin:0 0 20px;font-weight:700}
 .lead{font-size:18px;color:#c6cee2;margin:0 0 28px;max-width:560px}
 .cta{display:flex;gap:12px;flex-wrap:wrap}
+.cta button{width:auto;font-family:inherit}
+#download-fw{color:var(--mint);border-color:currentColor}
+#download-fw:disabled{opacity:.55;transform:none}
+#download-status:not(:empty){margin-top:10px;overflow-wrap:anywhere}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:8px;background:var(--hot);color:#16121a;font-weight:650;font-size:14px;text-decoration:none;transition:transform .15s,filter .15s}
 .btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
 .btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { verifyPackage } from './verify.js?v=4';
-import { t } from './i18n.js?v=2';
+import { verifyPackage } from './verify.js?v=5';
+import { t } from './i18n.js?v=3';
 
 let manifestRequest = 0;
 
@@ -30,8 +30,10 @@ async function download(meta, baseUrl, fetcher) {
   url.searchParams.set('sha256', meta.sha256);
   const response = await fetcher(url.href, { cache: 'no-store' });
   if (!response.ok) throw new Error(t('err.download', { status: response.status }));
-  const image = await verifyPackage(new Uint8Array(await response.arrayBuffer()), meta);
-  return { meta, image };
+  // The downloadable container includes 20 identity bytes absent from the OTA image.
+  const raw = new Uint8Array(await response.arrayBuffer());
+  const image = await verifyPackage(raw, meta);
+  return { meta, image, raw };
 }
 
 export async function loadVerifiedRelease(baseUrl, fetcher = globalThis.fetch) {

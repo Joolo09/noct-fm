@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#08091a">
   <meta name="description" content="NOCT FM — MIDI firmware for the M-VAVE FM-1 for FL Studio and Ableton Live. Chords, melody generator, arpeggiator, sync. Install over USB from the browser.">
   <title>NOCT FM — MIDI firmware for the M-VAVE FM-1</title>
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css?v=5">
   <script>try{if(localStorage.getItem('noct-lang')==='ru')document.documentElement.lang='ru'}catch(e){}</script>
 </head>
 <body>
@@ -29,7 +29,12 @@
         <p class="tag">M-VAVE FM-1 · v0.9.5 · USB + BLUETOOTH MIDI</p>
         <h1 data-i18n="hero.title">MIDI controller for FL&nbsp;Studio, Ableton&nbsp;Live and mobile apps</h1>
         <p class="lead" data-i18n="hero.lead">This firmware turns the FM-1 into a DAW controller: keys, chords, a melody generator, an arpeggiator, mixer knobs and transport. The built-in synth is off — your DAW makes the sound.</p>
-        <div class="cta"><a class="btn" href="#install" data-i18n="cta.install">Install</a><a class="btn ghost" href="./downloads/NOCT-DAW-scripts.zip" download data-i18n="cta.scripts">DAW scripts</a></div>
+        <div class="cta">
+          <a class="btn" href="#install" data-i18n="cta.install">Install</a>
+          <button type="button" class="btn ghost" id="download-fw" data-i18n="cta.download" aria-describedby="download-status" disabled>Download .fwsc</button>
+          <a class="btn ghost" href="./downloads/NOCT-DAW-scripts.zip" download data-i18n="cta.scripts">DAW scripts</a>
+        </div>
+        <div id="download-status" class="small" role="status"></div>
         <ul class="facts">
           <li><b>USB+BT</b><span data-i18n="fact.ports">MIDI over cable and Bluetooth at once</span></li>
           <li><b>8</b><span data-i18n="fact.pages">pages of 4 knobs</span></li>
@@ -125,6 +130,6 @@
   </main>
 
   <footer><span>NOCT FM 0.9.5</span><span data-i18n="footer">Built on CTL-1, fm1-base and felucca-bsp · <a href="./LICENSE">MPL-2.0</a> · not affiliated with M-VAVE, Image-Line or Ableton</span></footer>
-  <script type="module" src="./installer.js?v=5"></script>
+  <script type="module" src="./installer.js?v=6"></script>
 </body>
 </html>
