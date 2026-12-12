@@ -281,7 +281,29 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
 {
     char text[64],*p;
     ag_world(now,accent);
-    if(page==PAGE_DAW){
+    if(page==PAGE_DAW && KOALA){
+        cv_text(9,5,&FONT_M,"KOALA",K_TEXT);
+        cv_text(10,33,&FONT_XS,plat_ble_connected()?"BLE MIDI READY":ble_text(),plat_ble_connected()?K_MINT:accent);
+        if(PADS){
+            p=put_s(text,"BANK ");*p++=(char)('A'+ui.pad_bank);*p=0;
+            cv_text(9,50,&FONT_B,text,K_HOT);
+            p=put_u(put_s(text,"NOTES "),36u+16u*ui.pad_bank);
+            put_u(put_s(p," - "),51u+16u*ui.pad_bank);
+            cv_text(10,70,&FONT_XS,text,K_TEXT);
+            cv_text(10,86,&FONT_XS,"OCT -/+  BANK",K_DIM);
+            for(int i=0;i<16;i++){
+                int x=128+26*(i%4),y=78-24*(i/4);
+                int active=ui_sounding(36+16*ui.pad_bank+i);
+                uint32_t age=now-ui.pad_at[i];
+                unsigned fade=active?230u:ui.pad_at[i] && age<300u?180u-age*3u/5u:0;
+                ag_panel(x,y,23,21,ag_mix(RGB(23,27,48),K_MINT,fade),active?K_TEXT:accent);
+                put_u(text,i+1);noct_center(x+11,y+4,&FONT_XS,text,fade>110u?K_BG:K_TEXT);
+            }
+        }else{
+            ag_planet(now,accent);cv_text(9,52,&FONT_B,"KEYBOARD",K_HOT);
+            sounding_text(text);cv_text(10,77,&FONT_XS,text,K_TEXT);
+        }
+    }else if(page==PAGE_DAW){
         ag_planet(now,accent);
         cv_text(8,8,&FONT_L,"NOCT",K_TEXT);cv_text(10,43,&FONT_XS,"A F T E R G L O W",accent);
         sounding_text(text);cv_text(10,59,&FONT_XS,text,K_TEXT);
@@ -357,15 +379,15 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
             for(;raw[i] && i<37;i++)line[i]=raw[i];
             line[i]=0;
             cv_text(9,72,&FONT_XS,hint,bt_conn?K_MINT:code>=0||plat_ble_state()==BLE_FAILED?K_HOT:K_TEXT);
-            cv_text(9,86,&FONT_XS,line[0]?line:proj.host_mode?"APPS: MIDI START/STOP":"DAW: FL STUDIO / LIVE SCRIPTS",K_DIM);
+            cv_text(9,86,&FONT_XS,KOALA && bt_conn?"KOALA: CH 1 / NOTE OFFSET 36":line[0]?line:proj.host_mode?"APPS: MIDI START/STOP":"DAW: FL STUDIO / LIVE SCRIPTS",K_DIM);
         }
     }else{
         ag_clock(accent);cv_text(9,4,&FONT_XS,"CLOCK / ORBIT",accent);
         p=put_u(text,proj.bpm10/10u);put_u(put_s(p,"."),proj.bpm10%10u);
         cv_text(8,22,&FONT_L,text,K_TEXT);cv_text(9,60,&FONT_XS,CLOCK_NAME[proj.clock],accent);
-        int waiting=clock_external()&&now-arp_engine.last_clock>500u;
+        int waiting=waiting_clock();
         ag_panel(7,84,226,20,RGB(13,19,33),waiting?K_HOT:ag_mix(RGB(40,44,66),accent,60));
-        cv_text(12,88,&FONT_XS,waiting?"WAITING FOR MIDI CLOCK":clock_external()?"MIDI CLOCK CONNECTED":arp_engine.daw_tempo_valid?"DAW BPM / INTERNAL GRID":"INTERNAL CLOCK",waiting?K_HOT:accent);
+        cv_text(12,88,&FONT_XS,CLOCK_SEND?"MASTER / SENDING CLOCK":waiting?(arp_engine.have_clock?"CLOCK LOST / WAITING":"WAITING FOR MIDI CLOCK"):clock_external()?(arp_engine.clock_port==PORT_USB?"SYNC / USB":arp_engine.clock_port==PORT_BLE?"SYNC / BLUETOOTH":"SYNC / TRS"):arp_engine.daw_tempo_valid?"DAW BPM / INTERNAL GRID":"INTERNAL CLOCK",waiting?K_HOT:accent);
     }
     /* A narrow sweep signals page changes, without moving labels or values. */
     if(now-glow.page_at<300u){int x=(int)((now-glow.page_at)*240u/300u);
@@ -389,7 +411,7 @@ static void noct_draw(void)
     p=put_u(text,proj.bpm10/10u);if(proj.bpm10%10u)put_u(put_s(p,"."),proj.bpm10%10u);
     cv_text(90,3,&FONT_XS,text,K_DIM);
     {
-        int moving=ui.playing || generator.running || (proj.arp_on && arp_engine.count);
+        int moving=!waiting_clock() && (ui.playing || generator.running || (proj.arp_on && arp_engine.count));
         unsigned beat=(arp_engine.ticks/24u)%4u,phase=arp_engine.ticks%24u;
         for(unsigned i=0;i<4;i++){
             int on=moving && i==beat;
@@ -406,9 +428,9 @@ static void noct_draw(void)
     for(int i=0;i<5;i++){
         int x=8+i*45;
         ag_panel(x,20,43,16,i==selected?ag_mix(RGB(16,20,36),accent,34):RGB(12,14,28),i==selected?accent:RGB(26,28,48));
-        noct_center(x+21,21,&FONT_XS,tabs[i],i==selected?K_TEXT:RGB(116,122,153));
-        if(i==1)cv_rect(x+36,26,3,3,CHORD_ON?K_MINT:RGB(45,47,72));
-        if(i==3)cv_rect(x+36,26,3,3,proj.arp_on?K_MINT:RGB(45,47,72));
+        noct_center(x+21,21,&FONT_XS,i==0 && KOALA?"KOALA":tabs[i],i==selected?K_TEXT:RGB(116,122,153));
+        if(i==1)cv_rect(x+36,26,3,3,!PADS && CHORD_ON?K_MINT:RGB(45,47,72));
+        if(i==3)cv_rect(x+36,26,3,3,!PADS && proj.arp_on?K_MINT:RGB(45,47,72));
         if(i==2){
             cv_rect(x+36,26,3,3,generator.running?K_MINT:generator.enabled?K_HOT:RGB(45,47,72));
             if(i==selected)for(int d=0;d<3;d++)cv_rect(x+15+d*5,33,3,1,page==PAGE_GEN+d?K_TEXT:ag_mix(RGB(25,21,45),accent,90));
@@ -435,12 +457,14 @@ static void noct_draw(void)
         ag_panel(120-w/2,80,w,15,ag_mix(RGB(20,18,34),K_HOT,70),K_HOT);
         noct_center(120,81,&FONT_XS,ui.message,K_TEXT);
     }else{
-        if(generator.pending)put_s(text,"NEXT BAR / HOME: DAW");
+        if(waiting_clock() && arp_engine.have_clock)put_s(text,"CLOCK LOST / WAITING FOR SYNC");
+        else if(page==PAGE_DAW && KOALA)put_s(text,PADS?"16 WHITE KEYS / HOLD HOME: KEYS":"HOLD HOME: PADS");
+        else if(generator.pending)put_s(text,"NEXT BAR / HOME: DAW");
         else if(page==PAGE_GEN)put_s(text,"ALGO: PHRASES  EDIT: NEW SEED");
         else if(page==PAGE_FEEL)put_s(text,"SEQ: RUN/STOP  SEQ+EDIT: UNDO");
         else if(page==PAGE_STYLE)put_s(text,"PRESET: PAGES  SEQ: RUN/STOP");
         else if(page==PAGE_SYNC)put_s(text,"GLO: TAP TEMPO  PRESET: LINK");
-        else if(page==PAGE_LINK)put_s(text,"K1: BLUETOOTH  K2: DAW / APPS");
+        else if(page==PAGE_LINK)put_s(text,"K1: BT  K2: DAW / APPS / KOALA");
         else if(page==PAGE_DAW)put_s(text,KNOB_MAP?"MIDI MAP / HOLD HOME: MIXER":"MIXER / HOLD HOME: MIDI MAP");
         else put_s(text,"PRESET: PAGES  HOME: DAW");
         cv_rect(8,79,224,1,RGB(43,35,65));

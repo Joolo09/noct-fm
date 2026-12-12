@@ -79,6 +79,17 @@ controller*, в Live — *MIDI Map*).
 Прошивка принимает и отправляет MIDI **по USB и Bluetooth одновременно**. Bluetooth включается при запуске и виден
 как **«FM-1»**; включить или выключить его можно на странице **LINK** (K1), выбор сохраняется по SAVE.
 
+### Koala Sampler • режим KOALA
+
+1. На FM-1 нажми **GLO**, поверни **PRESET** на шаг вправо до **LINK**. K1 включает Bluetooth, K2 выбирает **KOALA**. Нажми **HOME**.
+2. В Koala открой **Settings → MIDI → Bluetooth MIDI → Connect → FM-1**. Подтверди разрешения и запросы сопряжения. На FM-1 жди **BLE MIDI READY**. Для USB используй один вход FM-1 без параллельного подключения Bluetooth к тому же приложению.
+3. Для прямого запуска пэдов выключи **Use MIDI mapping**, поставь **MIDI Channel 1** и **MIDI Note Offset 36**. Загрузи звук на A1. Первая белая клавиша должна показать 36 в MIDI Devices. Белые клавиши слева направо играют 16 пэдов. Чёрные в этой раскладке молчат. **OCT−/+** меняет банк A–D на FM-1, диапазон нот 36–99. После загрузки всегда выбран A.
+4. Удержание **HOME** переключает PADS и KEYS, как и K4 на LINK. **SEL** и **ARP** возвращают клавиатуру. Чтобы запомнить режим, останови воспроизведение, отпусти клавиши, подожди секунду после поворота ручки и нажми **SAVE**.
+5. Если FM-1 должен задавать темп, включи **LINK → K3 SEND** и **MIDI Clock → RECEIVE** в Koala. Выключи Ableton Link и OpenSL на Android. PLAY отправляет Start/Stop. Для обратной синхронизации выбери K3 OFF, SYNC AUTO и Koala SEND. При потере Clock позиция сохраняется до возобновления потока или Stop.
+6. Для ручных назначений включи **Map MIDI**. K1–4 на HOME отправляют CC24–27, REC и FX — CC28 и CC29 на канале 1. При включённом маппинге может потребоваться назначить также пэды.
+
+См. [настройки Koala](https://manual.koalasampler.com/mobile/8-settings/) и [подключение Android](https://koalasampler.com/help/android/bluetooth-midi-controller-isnt-working-on-android.html). На реальном телефоне совместимость пока не проверена.
+
 **На FM-1 (страница LINK)** для приложений без скриптов DAW:
 
 1. K2 **HOST → APPS**: PLAY отправляет MIDI Start / Stop вместо команд скрипта.
@@ -119,7 +130,7 @@ MIDI-приложениях. В Koala Sampler включи MIDI-вход от FM
 | **STYLE** | Аккорды: hold, pulse, offbeat, broken | Окраска: трезвучия, 7, add9, sus2, микс | Диапазон 1–3 окт | Характер мелодии (AUTO + 13) |
 | **ARP** | Сетка | Порядок (7) | Октавы | Длина ноты |
 | **SYNC** | Clock: auto, internal, external | BPM | Velocity; ниже 1 — по нажатию | Выход генератора: канал 1 / split |
-| **LINK** | Bluetooth вкл / выкл | Хост: DAW / приложения | Выход clock | Канал ручек: 16 / 1 |
+| **LINK** | Bluetooth вкл / выкл | DAW / APPS / KOALA | Выход clock | Канал ручек или PADS / KEYS |
 
 | Кнопка | Действие |
 | --- | --- |
@@ -177,10 +188,10 @@ MIDI-приложениях. В Koala Sampler включи MIDI-вход от FM
 
 ## Безопасность и восстановление
 
-- Загрузчик, USB, OTA и запись во flash из fm1-base **не изменялись**; NOCT — приложение поверх них.
+- В 0.9.5 загрузчик, код OTA и границы разделов остались прежними.
 - Во flash пишется только по нажатию SAVE. Неизвестные или повреждённые настройки заменяются значениями по
   умолчанию.
-- Bluetooth работает на неизменённом радиокоде fm1-base; если запуск Bluetooth когда-нибудь упадёт, fm1-base
+- В коде Bluetooth изменены обработка пакетов, переподключение и очередь MIDI. Если запуск Bluetooth когда-нибудь упадёт, fm1-base
   оставит его выключенным при следующем включении, а два сбоя при старте включат безопасный режим. Также собирается
   образ только с USB (артефакт CI `noct-usb-only`) на случай отката.
 - Каждая версия собирается в CI с проверками образа (RAM, код прерываний, доступ к регистрам), и сайт публикует
@@ -200,8 +211,8 @@ for t in tests/test_*.py; do python3 "$t"; done  # сценарные тесты
 firmware/app/build/host/noct-usb_host tests/noct.ctl test-output
 node tests/installer.test.mjs
 python tools/emulator.py --port 8766            # интерактивный эмулятор: http://127.0.0.1:8766/
-sh build.sh --release 0.9.4                     # образ устройства, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
-sh build.sh --no-ble --release 0.9.4            # образ только с USB
+sh build.sh --release 0.9.5                     # образ устройства, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
+sh build.sh --no-ble --release 0.9.5            # образ только с USB
 ```
 
 - Прошивка: [`firmware/app`](firmware/app) — `composer.c` (генератор), `midi_engine.c` (clock, арпеджиатор),

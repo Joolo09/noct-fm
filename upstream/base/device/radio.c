@@ -372,12 +372,13 @@ static void radio_stuck_check(void)               /* still starting after 3 s: s
 #if FM1B_BLE
 /* ---- Bluetooth MIDI */
 static volatile uint8_t ble_state;
+static uint8_t ble_off;
 
 /* ---- MIDI both ways (ble/midi/le_midi.c); everything here runs in the main loop */
 extern int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n);
 extern int ble_midi_connected(void);
 static uint32_t ble_rx_count, ble_tx_count;
-static uint8_t ble_conn;                          /* ble_midi_connected(), as of the last poll */
+static volatile uint8_t ble_conn;                          /* ble_midi_connected(), as of the last poll */
 #define BQ 64u
 static uint32_t ble_in_q[BQ];
 static uint32_t bi_w, bi_r;
@@ -402,10 +403,48 @@ static int ble_midi_in(uint32_t *pkt)
  * use) so a stream of clock never holds up notes; the drain merges the two in time order. */
 static uint32_t ble_out_q[BQ];
 static uint16_t ble_out_ms[BQ];
-static uint32_t bo_w, bo_r;
+static volatile uint32_t bo_w, bo_r;
 #define BCQ 4u
 static uint16_t ble_clk_ms[BCQ];
 static volatile uint32_t bc_w, bc_r;
+/* Backpressure: coalesce releases until they fit behind older attacks.
+ * Producers run with interrupts masked. The consumer moves just one
+ * release per critical section, before any more Note On can enter. */
+static volatile uint32_t bo_pending[16][5], bo_channels;
+static const uint8_t bo_cc[] = {64,66,69,120,121,123};
+static void ble_defer(uint32_t pkt)
+{
+    unsigned st=(pkt>>8)&255u, ch=st&15u, note=(pkt>>16)&127u, v=pkt>>24;
+    if ((st&240u)==0xB0u) {
+        unsigned i;
+        for (i=0;i<sizeof bo_cc;i++) if (note==bo_cc[i]) break;
+        if (i==sizeof bo_cc || (i<3 && v>=64)) return;
+        note=128u+i;
+    } else if (st==0xFCu) note=134u;
+    else if ((st&240u)!=0x80u && !((st&240u)==0x90u && !v)) return;
+    bo_pending[ch][note/32u]|=1u<<(note%32u);
+    bo_channels|=1u<<ch;
+}
+static void ble_refill(void)
+{
+    for (unsigned budget=0;budget<16 && bo_channels && bo_w-bo_r<BQ;budget++) {
+        uint32_t f=plat_lock(), ch=0, w=0, b=0;
+        while (!(bo_channels>>ch&1u)) ch++;
+        while (!bo_pending[ch][w]) w++;
+        uint32_t bits=bo_pending[ch][w];
+        while (!(bits>>b&1u)) b++;
+        bo_pending[ch][w]=bits & ~(1u<<b);
+        if (!(bo_pending[ch][0]|bo_pending[ch][1]|bo_pending[ch][2]|bo_pending[ch][3]|bo_pending[ch][4]))
+            bo_channels &= ~(1u<<ch);
+        unsigned n=w*32u+b;
+        ble_out_q[bo_w%BQ]=n<128u ? 8u|((0x80u|ch)<<8)|(n<<16) :
+            n==134u ? 0xFC0Fu : 11u|((0xB0u|ch)<<8)|((uint32_t)bo_cc[n-128u]<<16);
+        ble_out_ms[bo_w%BQ]=(uint16_t)(fm1_ms&0x1FFFu);
+        RING_PUBLISH();
+        bo_w++;
+        plat_unlock(f);
+    }
+}
 static void ble_midi_tap(uint32_t pkt)            /* main loop (locked) or the tick; nothing queues for a central not there */
 {
     uint16_t ms = (uint16_t)(fm1_ms & 0x1FFFu);
@@ -419,12 +458,12 @@ static void ble_midi_tap(uint32_t pkt)            /* main loop (locked) or the t
         }
         return;
     }
-    if (bo_w - bo_r < BQ) {
+    if (!bo_channels && bo_w - bo_r < BQ) {
         ble_out_q[bo_w % BQ] = pkt;
         ble_out_ms[bo_w % BQ] = ms;
         RING_PUBLISH();
         bo_w++;
-    }
+    } else ble_defer(pkt);
 }
 static int ms_before(uint16_t a, uint16_t b) { return ((uint32_t)(b - a) & 0x1FFFu) < 4096u && a != b; }
 static void ble_midi_drain(void)                  /* main loop: what waits, as many notifications as the stack takes */
@@ -498,6 +537,7 @@ void shim_bt_event(int from, const void *event, int len)
         }
         bt_ble_init();
         ble_state = BLE_READY;
+        if (ble_off) plat_ble_enable(0);
     }
 }
 
@@ -525,12 +565,18 @@ static void ble_poll(void)
         return;
     shim_timers();
     shim_run();
-    ble_conn = (uint8_t)(ble_state == BLE_READY && ble_midi_connected());
+    ble_conn = (uint8_t)(!ble_off && ble_state == BLE_READY && ble_midi_connected());
     if (!ble_conn) {
         bo_r = bo_w;                              /* a central gone: nothing stale for the next one */
         bc_r = bc_w;
+        if (bo_channels) {
+            memset((void *)bo_pending, 0, sizeof bo_pending);
+            bo_channels=0;
+        }
+    } else {
+        ble_refill();
+        ble_midi_drain();
     }
-    ble_midi_drain();
 #if FM1B_BLE_CENTRAL
     {
         extern void ble_midi_poll(void);
@@ -560,13 +606,13 @@ static void ble_poll(void)
 extern int ble_midi_peripheral_connected(void);
 extern int ble_midi_peripheral_linked(void);
 extern void ble_midi_enable(int on);
-static uint8_t ble_off;                           /* switched off by the player (plat_ble_enable) */
 int plat_ble_state(void) { return ble_off ? BLE_OFF : ble_state; }
 int plat_ble_connected(void) { return !ble_off && ble_state == BLE_READY && ble_midi_peripheral_connected(); }
 int plat_ble_linked(void) { return !ble_off && ble_state == BLE_READY && ble_midi_peripheral_linked(); }
 void plat_ble_enable(int on)
 {
     ble_off = (uint8_t)!on;
+    if (!on) ble_conn = 0;
     if (on && ble_state == BLE_OFF)
         ble_start();                              /* (off at power-on, or after a crash) */
     else if (ble_state == BLE_READY)

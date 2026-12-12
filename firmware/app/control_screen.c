@@ -33,6 +33,7 @@ static char *bar_symbol(char *out,const composition_t *p,int bar,unsigned scale)
 }
 static const char *run_label(void)
 {
+    if(waiting_clock() && (generator.running || ui.playing || arp_engine.count))return arp_engine.have_clock?"LOST":"WAIT";
     if(generator.running){
         if(generator.wait_bar)return "ARMED";
         if(clock_external() && plat_ms()-arp_engine.last_clock>500u)return "WAIT";
@@ -119,7 +120,8 @@ static int knob_level(int value,int lo,int hi){return hi>lo?clamp((value-lo)*127
 static void knob_text(int page,int knob,char *label,char *value,int *level)
 {
     *level=-1;
-    if(page==PAGE_DAW){if(!KNOB_MAP && knob<2)put_s(label,knob?"PAN":"VOLUME");else put_u(put_s(label,"CC "),(KNOB_MAP?24u:20u)+(unsigned)knob);put_u(value,proj.val[KNOB_MAP?1:0][knob]);*level=proj.val[KNOB_MAP?1:0][knob];}
+    if(page==PAGE_DAW && KOALA){put_u(put_s(label,"CC "),24u+knob);put_u(value,proj.val[1][knob]);*level=proj.val[1][knob];}
+    else if(page==PAGE_DAW){if(!KNOB_MAP && knob<2)put_s(label,knob?"PAN":"VOLUME");else put_u(put_s(label,"CC "),(KNOB_MAP?24u:20u)+(unsigned)knob);put_u(value,proj.val[KNOB_MAP?1:0][knob]);*level=proj.val[KNOB_MAP?1:0][knob];}
     else if(page==PAGE_CHORD){
         static const char *const names[4]={"QUALITY","VOICING","STRUM","KEYS"};put_s(label,names[knob]);
         if(knob==0){put_s(value,CHORD_NAME[CHORD_TYPE]);*level=knob_level(CHORD_TYPE,0,NCHORDS-1);}
@@ -156,9 +158,10 @@ static void knob_text(int page,int knob,char *label,char *value,int *level)
     }else if(page==PAGE_LINK){
         static const char *const names[4]={"BLUETOOTH","HOST","CLOCK OUT","KNOB CH"};put_s(label,names[knob]);
         if(knob==0){put_s(value,ble_text());*level=proj.ble_off||!FM1B_BLE?0:127;}
-        if(knob==1){put_s(value,proj.host_mode?"APPS":"DAW");*level=proj.host_mode?127:0;}
-        if(knob==2){put_s(value,proj.clock_out?"SEND":"OFF");*level=proj.clock_out?127:0;}
-        if(knob==3){put_s(value,proj.knob_ch?"CH 1":"CH 16");*level=proj.knob_ch?127:0;}
+        if(knob==1){put_s(value,KOALA?"KOALA":proj.host_mode?"APPS":"DAW");*level=knob_level(proj.host_mode,0,2);}
+        if(knob==2){put_s(value,CLOCK_SEND?"SEND":"OFF");*level=CLOCK_SEND?127:0;}
+        if(knob==3 && KOALA){put_s(label,"LAYOUT");put_s(value,PADS?"PADS":"KEYS");*level=PADS?0:127;}
+        else if(knob==3){put_s(value,proj.knob_ch?"CH 1":"CH 16");*level=proj.knob_ch?127:0;}
     }else{
         static const char *const names[4]={"CLOCK","BPM","VELOCITY","GEN OUT"};put_s(label,names[knob]);
         if(knob==0){put_s(value,CLOCK_NAME[proj.clock]);*level=knob_level(proj.clock,0,NCLK-1);}

@@ -4,8 +4,24 @@ import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { verifyPackage } from '../site/verify.js';
 import { readReleaseManifest, loadVerifiedRelease } from '../site/releases.js';
-import { pack7, unpack7 } from '../site/lib/fm1ota.js';
+import { pack7, unpack7, singlePair, Updater } from '../site/lib/fm1ota.js';
 globalThis.crypto ??= webcrypto;
+{
+  const input={id:'a',name:'NOCT FM-1'},output={id:'b',name:'NOCT FM-1'};
+  const ports={inputs:new Map([['a',input]]),outputs:new Map([['b',output]])};
+  const selected={inputId:'a',outputId:'b'};
+  assert.equal(singlePair(ports,selected).output,output);
+  assert.equal(singlePair(ports,{...selected,inputId:'old'}),null);
+  ports.outputs.set('extra',{...output,id:'extra'});
+  assert.equal(singlePair(ports,selected),null);
+  ports.outputs.delete('extra');
+  ports.inputs.set('alt',{id:'alt',name:'Felucca Update'});
+  assert.equal(singlePair(ports),null);
+  ports.inputs.delete('alt');
+  input.name=output.name='USB-MIDI';
+  assert.equal(singlePair(ports),null);
+  assert.equal(await new Updater(ports).find(),null);
+}
 const raw=new Uint8Array(1200);
 const product='FM-1_9062500';
 for(let i=0;i<20;i++)raw[i*48+47]=i<product.length?(product.charCodeAt(i)+i+1)&255:125;
@@ -23,7 +39,7 @@ assert.equal(manifest.schema,1);assert.deepEqual(manifest.builds,[]);
 const html=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
 assert.match(html,/id="install" disabled/);
 assert.match(html,/id="ack" type="checkbox"/);
-assert.match(html,/installer\.js\?v=4/);
+assert.match(html,/installer\.js\?v=5/);
 assert.match(html,/id="read-log" class="secondary" disabled/);
 
 // Read-only Bluetooth diagnostics: log frames and the newest disconnect reason.

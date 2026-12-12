@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * NOCT MIDI engine. Adapted from Charles Vestal's CTL-1 arpeggiator.
- * No sequencer, sound engine, USB clock output or flash operations.
+ * Local and external clock, transport, arp and composer.
  */
 static const uint8_t RATE_TICKS[NRATE] = {24,12,8,6,4,3};
 static struct {
@@ -8,7 +8,8 @@ static struct {
     uint32_t phase, ticks, last_clock, gate_ms, random, position;
     uint8_t mod, mod_target, mod_wait;
     uint8_t have_clock, arp_paused, remote_running, transport_known, daw_tempo_valid;
-    uint32_t beat_start, clock_pulses;
+    uint32_t beat_start, clock_pulses, tempo_at;
+    uint8_t clock_port, tempo_port, lost;
 } arp_engine;
 #include "composer.c"
 static void engine_tempo(uint32_t value)
@@ -18,8 +19,37 @@ static void engine_tempo(uint32_t value)
 }
 /* CLOCK OUT: the FM-1 is the tempo master (for apps such as Koala Sampler); it never follows an incoming clock then. */
 static int clock_external(void)
-{return !proj.clock_out && (proj.clock==CLK_EXT || (proj.clock==CLK_AUTO && arp_engine.have_clock && (arp_engine.remote_running || (!generator.preview && plat_ms()-arp_engine.last_clock<500u))));}
-/* One MIDI real-time byte (Clock, Start, Stop) to USB and Bluetooth. */
+{return !CLOCK_SEND && (proj.clock==CLK_EXT || (proj.clock==CLK_AUTO && arp_engine.have_clock && (arp_engine.remote_running || (!generator.preview && plat_ms()-arp_engine.last_clock<500u))));}
+static int waiting_clock(void)
+{return clock_external() && (!arp_engine.have_clock || arp_engine.lost);}
+static void clock_reset_source(void)
+{
+    arp_engine.have_clock=arp_engine.lost=0;
+    arp_engine.phase=arp_engine.clock_pulses=0;
+}
+/* Lock to one clock stream. USB may take over a wireless source, but
+ * simultaneous pulses from the same interval must count only once. */
+static int clock_accept(int port,uint32_t status)
+{
+    if(status==0xFCu)return 1;
+    if(CLOCK_SEND)return 0;
+    uint32_t age=plat_ms()-arp_engine.last_clock;
+    if(arp_engine.have_clock && age<=500u && port!=arp_engine.clock_port){
+        if(port!=PORT_USB)return 0;
+        if(status==0xF8u && age<300000u/(24u*proj.bpm10)){
+            arp_engine.clock_port=PORT_USB;
+            arp_engine.clock_pulses=0;
+            arp_engine.last_clock=plat_ms();
+            return 0;
+        }
+    }
+    if(status==0xF8u && proj.clock!=CLK_INT){
+        if(port!=arp_engine.clock_port)arp_engine.clock_pulses=0;
+        arp_engine.clock_port=(uint8_t)port;
+        if(port!=arp_engine.tempo_port)arp_engine.daw_tempo_valid=0;
+    }
+    return 1;
+}
 static void realtime_send(uint32_t status){ctl_send(0xFu|status<<8,TO_USB|TO_BLE);}
 
 static void eng_send(uint32_t st, uint32_t a, uint32_t b)
@@ -167,13 +197,15 @@ void engine_tick(void)
     }
     if(clock_external()){
         /* Missing external clocks must never leave the last gate hanging. */
-        if(plat_ms()-arp_engine.last_clock>500u){arp_off();generator_off();generator.resume_chord=1;}
+        if(!arp_engine.lost && plat_ms()-arp_engine.last_clock>500u){
+            arp_off();generator_off();generator.resume_chord=1;arp_engine.lost=1;
+        }
         return;
     }
     arp_engine.phase+=proj.bpm10*24u;
     if(arp_engine.phase>=600000u){
         arp_engine.phase-=600000u;
-        if(proj.clock_out)realtime_send(0xF8u);
+        if(CLOCK_SEND)realtime_send(0xF8u);
         arp_clock();
     }
 }
@@ -215,14 +247,23 @@ void engine_midi_clock(uint32_t st)
 {
     uint32_t f=plat_lock();
     /* The master ignores others' clock and Start/Continue, but always obeys Stop: stopping is always safe. */
-    if(proj.clock_out && st!=0xFCu){plat_unlock(f);return;}
+    if(CLOCK_SEND && st!=0xFCu){plat_unlock(f);return;}
     if(st==0xF8u && proj.clock!=CLK_INT){
         uint32_t now=plat_ms();
-        if(!arp_engine.have_clock || now-arp_engine.last_clock>500u){arp_engine.clock_pulses=0;arp_engine.beat_start=now;}
+        arp_engine.lost=0;
+        if(!arp_engine.clock_pulses || !arp_engine.have_clock || now-arp_engine.last_clock>500u){arp_engine.clock_pulses=0;arp_engine.beat_start=now;}
         arp_engine.have_clock=1;arp_engine.last_clock=now;
         if(++arp_engine.clock_pulses>=25u){
             uint32_t delta=now-arp_engine.beat_start;
-            if(!arp_engine.daw_tempo_valid && delta>=60u && delta<=3000u)engine_tempo(600000u/delta);
+            if(delta>=60u && delta<=3000u){
+                uint32_t measured=600000u/delta;
+                /* Script updates arrive only on change. Keep the precise tempo
+                 * despite clock jitter, but retire a stale, conflicting value. */
+                if(now-arp_engine.tempo_at>3000u &&
+                   (measured+10u<proj.bpm10 || measured>proj.bpm10+10u))
+                    arp_engine.daw_tempo_valid=0;
+                if(!arp_engine.daw_tempo_valid)engine_tempo(measured);
+            }
             arp_engine.beat_start=now;arp_engine.clock_pulses=1;
         }
         if(!generator.preview || proj.clock==CLK_EXT){arp_engine.phase=0;arp_clock();}

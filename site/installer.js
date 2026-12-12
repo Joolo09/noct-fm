@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-import { Updater } from './lib/fm1ota.js';
-import { verifyPackage } from './verify.js?v=3';
-import { readReleaseManifest, loadVerifiedRelease } from './releases.js?v=2';
-import { t, onLang } from './i18n.js?v=1';
+import { Updater, fmPorts, singlePair } from './lib/fm1ota.js?v=2';
+import { verifyPackage } from './verify.js?v=4';
+import { readReleaseManifest, loadVerifiedRelease } from './releases.js?v=3';
+import { t, onLang } from './i18n.js?v=2';
 import { readDeviceLog, lastDisconnect } from './diag.js?v=1';
 const $ = id => document.getElementById(id);
 let midi, updater, connected, meta, image, writing = false, loading = false;
@@ -48,7 +48,7 @@ async function probe() {
   dev.link.close();
   if (dev.id.model !== 'FM-1' && !/^ota-/i.test(dev.id.model)) throw new Error(message('model'));
   if (dev.id.open) throw new Error(message('open'));
-  connected = dev.id;
+  connected = {...dev.id,inputId:input.id,outputId:output.id};
   delete shown.device; $('device').textContent = `${input.name} / ${dev.id.text}`;
   status('st.connected',0);
   log(`Device: ${dev.id.text}`);
@@ -56,8 +56,9 @@ async function probe() {
 $('connect').addEventListener('click',async()=>{
   $('error').textContent=''; loading=true; refresh();
   try {
+    connected=null;
     midi = await navigator.requestMIDIAccess({sysex:true});
-    const inputs=[...midi.inputs.values()].filter(p=>p.state!=='disconnected' && /fm-?1|noct|felucca|ota/i.test(p.name||''));
+    const inputs=fmPorts(midi.inputs);
     $('ports').replaceChildren(...inputs.map(p=>new Option(p.name,p.id)));
     if (!inputs.length) throw new Error(t('msg.noport'));
     if(inputs.length===1) await probe();
@@ -136,10 +137,10 @@ $('install').addEventListener('click',async()=>{
   writing=true;$('error').textContent='';refresh();
   // Once rebooted into the loader its port ID changes. The library follows the
   // same FM-1 name; require exactly one FM-1 connected before starting.
-  const eligible=[...midi.inputs.values()].filter(p=>p.state!=='disconnected'&&/fm-?1|noct|felucca|ota/i.test(p.name||''));
+  const pair=singlePair(midi,connected);
   try{
-    if(eligible.length!==1)throw new Error(t('msg.onlyone'));
-    const up=new Updater(midi,log);
+    if(!pair || pair.input.id!==$('ports').value)throw new Error(t('msg.onlyone'));
+    const up=new Updater(midi,log,connected);
     const ota=await up.find(id=>/^ota-/i.test(id.model));
     if(ota){
       ota.link.close();

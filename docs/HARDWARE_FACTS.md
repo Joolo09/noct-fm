@@ -22,3 +22,9 @@ it without checking.
 | USB class | Class-compliant USB MIDI (works without drivers on macOS/Windows per upstream); behaviour with every Android phone **UNKNOWN** (needs an OTG-capable phone; not tested here) | `upstream/BUILDING.md` |
 | Bluetooth + Android | Android supports BLE-MIDI through its MIDI API, but an app (or a connector app) must open the device; **not tested here** | — |
 | Bluetooth radio on this hardware with NOCT | Built and image-checked in CI only; **not run on a real FM-1 by this project** | CI |
+
+## 0.9.5 verification scope
+
+- The 16 white key indices come from PLAT_WHITE_KEYS in upstream/base/include/plat.h. The KOALA bank mapping 36–99 is an application choice, tested in the host simulator.
+- BLE-MIDI codec and TX queue run in a C fixture with a simulated notification transport (tests/test_koala.py). The actual GATT subscription, reconnection, throughput, handset latency and Koala playback on hardware remain **UNKNOWN**.
+- The bundled update loader identifies as ota-FM-1_900 and advertises Felucca Update (upstream/base/bsp/loader/loader.c). Physical recovery remains **UNKNOWN**.

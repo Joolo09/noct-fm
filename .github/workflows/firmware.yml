@@ -36,6 +36,7 @@ jobs:
           python tests/test_v09_output.py
           python tests/test_fuzz.py
           python tests/test_v093_link.py
+          python tests/test_koala.py
       - name: Repeat the C application tests on the Bluetooth build
         run: |
           sh build.sh --host
@@ -43,7 +44,7 @@ jobs:
           "$NOCT_HOST" tests/noct.ctl test-output
           for t in tests/test_midi_engine.py tests/test_ui_workflows.py tests/test_review_regressions.py \
                    tests/test_chords_lights.py tests/test_usb_chords.py tests/test_v08_features.py \
-                   tests/test_v081_generator.py tests/test_v09_output.py tests/test_fuzz.py tests/test_v093_link.py; do
+                   tests/test_v081_generator.py tests/test_v09_output.py tests/test_fuzz.py tests/test_v093_link.py tests/test_koala.py; do
             python "$t"
           done
       - uses: actions/cache@v4
@@ -64,25 +65,25 @@ jobs:
           fi
       - name: Build the USB-only firmware and run image checks
         run: |
-          sh build.sh --no-ble --release 0.9.4
-          mkdir -p usb-only && cp firmware/app/build/noct-usb-0.9.4.fwsc usb-only/
+          sh build.sh --no-ble --release 0.9.5
+          mkdir -p usb-only && cp firmware/app/build/noct-usb-0.9.5.fwsc usb-only/
       - name: Build the USB + Bluetooth firmware and run image checks
-        run: sh build.sh --release 0.9.4
+        run: sh build.sh --release 0.9.5
       - uses: actions/upload-artifact@v4
         with:
           name: noct-firmware
           path: |
-            firmware/app/build/noct-0.9.4.fwsc
+            firmware/app/build/noct-0.9.5.fwsc
             firmware/app/build/noct.bin
             firmware/app/build/loader/ota.bin
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: noct-usb-only
-          path: usb-only/noct-usb-0.9.4.fwsc
+          path: usb-only/noct-usb-0.9.5.fwsc
           if-no-files-found: error
       - name: Prepare installer bundle
-        run: python tools/prepare-site.py --firmware firmware/app/build/noct-0.9.4.fwsc --output web-bundle
+        run: python tools/prepare-site.py --firmware firmware/app/build/noct-0.9.5.fwsc --output web-bundle
       - uses: actions/upload-artifact@v4
         with:
           name: noct-installer-site

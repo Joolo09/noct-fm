@@ -160,34 +160,31 @@ static u8 cin_of(u8 st, int n)
 static void midi_parse(const u8 *b, u16 len)
 {
     u16 i = 1;
-    u8 st = 0;
+    u8 running = 0;
+    if (len < 2 || (b[0] & 0xC0) != 0x80) return;
     while (i < len) {
-        if (b[i] & 0x80) {                       /* a timestamp low byte, then maybe a status */
-            i++;
-            if (i < len && (b[i] & 0x80))
-                st = b[i++];
+        u8 st = running, d[2] = {0, 0};
+        int n, k;
+        if (b[i] & 0x80) {
+            if (++i == len) return;               /* truncated timestamp */
+            if (b[i] & 0x80) st = b[i++];
         }
-        if (!st)
-            return;
-        {
-            int n = midi_len(st), k;
-            u8 d[2] = {0, 0};
-            if (n < 0) {                         /* sysex: skip to the end flag */
-                while (i < len && !(b[i] & 0x80))
-                    i++;
-                continue;
-            }
-            if (st >= 0xF8) {
-                ble_midi_receive(0xFu | (uint32_t)st << 8);
-                continue;
-            }
-            for (k = 0; k < n; k++) {
-                if (i >= len || (b[i] & 0x80))
-                    return;
-                d[k] = b[i++];
-            }
-            ble_midi_receive((uint32_t)cin_of(st, n) | (uint32_t)st << 8 | (uint32_t)d[0] << 16 | (uint32_t)d[1] << 24);
+        if (!st) return;
+        /* Realtime never replaces running status. A bare data byte after
+         * Clock/F7 must either consume channel data or end the packet. */
+        if (st < 0xF0) running = st;
+        else if (st < 0xF8) running = 0;
+        n = midi_len(st);
+        if (n < 0) {
+            while (i < len && !(b[i] & 0x80)) i++;
+            continue;
         }
+        for (k = 0; k < n; k++) {
+            if (i >= len || (b[i] & 0x80)) return;
+            d[k] = b[i++];
+        }
+        ble_midi_receive((uint32_t)cin_of(st, n) | (uint32_t)st << 8 |
+                         (uint32_t)d[0] << 16 | (uint32_t)d[1] << 24);
     }
 }
 
@@ -204,6 +201,7 @@ static int periph_ready(void) { return con_handle && CCC_GET(con_handle, H_CCC);
 int ble_midi_connected(void) { return periph_ready() || mc_ready(); }
 int ble_midi_peripheral_connected(void) { return periph_ready(); }
 int ble_midi_peripheral_linked(void) { return con_handle != 0; }   /* listening or not yet */
+static u32 remain_max;
 static u16 send_mtu = 20;                        /* ATT payload: 23 - 3 until the exchange says more */
 int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
 {
@@ -211,10 +209,9 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
      * timestamps (CoreMIDI does) replays the original timing, however the radio bunched the packets.
      * Within one packet the times may not go backwards and span under 128 ms (the header holds the
      * first's high bits; a low byte smaller than the one before means the next 128 ms). */
-    u8 buf[64], run = 0;
+    u8 buf[64];
     u32 len = 0, remain = 0, t0, tp;
     int i;
-    static u32 remain_max;
     if (!ble_midi_connected() || n <= 0)
         return 0;
     /* one notification in the stack at a time: the radio sends about one a connection interval, so
@@ -245,15 +242,10 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
             t = tp;
         if (((t - t0) & 0x1FFFu) > 120u)         /* the rest in the next packet */
             break;
-        /* running status (channel messages only): the same status at the same time needs neither the
-         * timestamp nor the status again, a new time only the timestamp */
-        if (st < 0xF0 && st == run && i) {
-            if (t != tp)
-                m[k++] = (u8)(0x80 | (t & 0x7F));
-        } else {
-            m[k++] = (u8)(0x80 | (t & 0x7F));
-            m[k++] = st;
-        }
+        /* Explicit timestamps and status on every event, including
+         * simultaneous pads and notes following realtime bytes. */
+        m[k++] = (u8)(0x80 | (t & 0x7F));
+        m[k++] = st;
         if (cin == 0xF || cin == 5) {
         } else if (cin == 2 || cin == 0xC || cin == 0xD) {
             m[k++] = (u8)(pkts[i] >> 16);
@@ -266,10 +258,6 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
         memcpy(buf + len, m, k);
         len += k;
         tp = t;
-        if (st < 0xF0)
-            run = st;
-        else if (st < 0xF8)
-            run = 0;                             /* system common ends running status; real time does not */
     }
     if (i == 0)
         return 0;
@@ -289,22 +277,24 @@ static uint16_t att_read_callback(hci_con_handle_t connection_handle, uint16_t a
     switch (att_handle) {
     case H_NAME:
         len = sizeof gap_device_name - 1;
-        if (offset >= len || offset + buffer_size > len)
-            break;
+        if (offset >= len) return 0;
+        len -= offset;
         if (buffer) {
-            memcpy(buffer, &gap_device_name[offset], buffer_size);
-            len = buffer_size;
+            if (len > buffer_size) len = buffer_size;
+            memcpy(buffer, &gap_device_name[offset], len);
         }
         break;
     case H_MIDI:                                 /* the spec: a read returns nothing */
         len = 0;
         break;
     case H_CCC:
+        if (offset >= 2) return 0;
+        len = 2 - offset;
         if (buffer) {
-            buffer[0] = (uint8_t)CCC_GET(connection_handle, att_handle);
-            buffer[1] = 0;
+            if (len > buffer_size) len = buffer_size;
+            if (len) buffer[0] = offset ? 0 : (uint8_t)CCC_GET(connection_handle, att_handle);
+            if (len == 2) buffer[1] = 0;
         }
-        len = 2;
         break;
     }
     return len;
@@ -313,13 +303,16 @@ static int att_write_callback(hci_con_handle_t connection_handle, uint16_t att_h
 {
     switch (att_handle) {
     case H_CCC:
-        set_ble_work_state(BLE_ST_NOTIFY_IDICATE);
-        check_connetion_updata_deal();
-        log_info("ccc %02x\n", buffer[0]);
+        if (offset || !buffer || buffer_size != 2 || buffer[1] || buffer[0] > 1) break;
         CCC_SET(connection_handle, att_handle, buffer[0]);
+        log_info("ccc %02x\n", buffer[0]);
+        if (buffer[0]) {
+            set_ble_work_state(BLE_ST_NOTIFY_IDICATE);
+            check_connetion_updata_deal();
+        }
         break;
     case H_MIDI:
-        if (buffer_size >= 2)
+        if (buffer && !offset && buffer_size >= 2)
             midi_parse(buffer, buffer_size);
         break;
     }
@@ -628,6 +621,9 @@ static void bt_ble_adv_enable(u8 enable) { set_adv_enable(0, enable); }
 /* ---- the stack's events */
 static void server_profile_start(u16 handle)
 {
+    /* A new central may have a smaller MTU or a different stack budget. */
+    send_mtu = 20;
+    remain_max = 0;
 #if BLE_MIDI_CENTRAL
     ble_op_multi_att_send_conn_handle(handle, 0, ROLE_SERVER);
 #else
@@ -654,6 +650,7 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
             if (status) {
                 log_info("connection fail %x\n", status);
                 set_ble_work_state(BLE_ST_DISCONN);
+                bt_ble_adv_enable(1);
                 break;
             }
             con_handle = hci_subevent_le_enhanced_connection_complete_get_connection_handle(packet);
@@ -663,8 +660,11 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
         case HCI_SUBEVENT_LE_CONNECTION_COMPLETE:
             if (BLE_MIDI_CENTRAL && !hci_subevent_le_connection_complete_get_role(packet))
                 break;                           /* we are the central on this one */
-            if (packet[3])
-                break;                           /* failed */
+            if (packet[3]) {
+                set_ble_work_state(BLE_ST_DISCONN);
+                bt_ble_adv_enable(1);
+                break;
+            }
             con_handle = hci_subevent_le_connection_complete_get_connection_handle(packet);
             printf("computer: connected %x\n", con_handle);
             connection_update_complete_success(packet + 8);
@@ -707,7 +707,7 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
 #else
         ble_op_att_set_send_mtu(mtu);
 #endif
-        send_mtu = (u16)(mtu > 64 ? 64 : mtu);
+        send_mtu = (u16)(mtu > ATT_LOCAL_MTU_SIZE - 3 ? ATT_LOCAL_MTU_SIZE - 3 : mtu < 20 ? 20 : mtu);
         break;
     case L2CAP_EVENT_CONNECTION_PARAMETER_UPDATE_RESPONSE:
         if (little_endian_read_16(packet, 2) != con_handle)

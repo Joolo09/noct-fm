@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.5
+
+- KOALA mode on LINK, 16 illuminated white keys across four banks, a live pad grid, independent clock send and a keyboard layout.
+- BLE MIDI parsing with interleaved realtime, bounded recovery of note releases and Stop under TX pressure, explicit event statuses, reconnect and ATT read fixes.
+- Single clock input with USB priority, stale tempo recovery, visible clock loss and master position protection. MEMORY preserves held notes.
+- Installer checks one MIDI pair and rechecks the selected identity before starting. Device OTA and bootloader unchanged.
+- Simulator and native BLE fixtures only. Physical Koala pairing and playback still need testing.
+
 ## 0.9.4
 - Bluetooth diagnosis: the LINK page reads fm1-base's radio log and explains the newest disconnect (old pairing,
   closed by the phone, timeout, failed start, ...) with the log line itself.

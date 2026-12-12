@@ -18,7 +18,8 @@ static struct {
     uint32_t btn,keys,down,heard[4],sig[4],frame,touch_until,msg_until,save_t;
     uint8_t key_note[NKEYS][MAX_VOICING],key_count[NKEYS],key_vel[NKEYS],key_arp[NKEYS];
     uint8_t playing,sustain,dirty,arp_used,fx_used,save_done,seq_used,glo_used,fx_on,page;
-    uint8_t tempo_hi,tempo_pending;
+    uint8_t tempo_hi,tempo_pending,tempo_port,pad_bank;
+    uint32_t tempo_at,learn_held,pad_at[16];
     int8_t touched;
     int32_t master_raw;
     int16_t master_sent;
@@ -47,7 +48,7 @@ static uint32_t pkt3(uint32_t st,uint32_t a,uint32_t b){return(st>>4)|st<<8|a<<1
 static void play(uint32_t st,uint32_t a,uint32_t b){ctl_send(pkt3(st|proj.chan,a,b),TO_USB|TO_BLE);}
 static void noct_control(uint32_t a,uint32_t b){ctl_send(pkt3(0xBFu,a,b),TO_USB|TO_BLE);}
 /* The DAW-page knobs and MASTER: channel 16 for the DAW scripts, or channel 1 for apps that listen on one channel. */
-static void knob_control(uint32_t a,uint32_t b){ctl_send(pkt3(proj.knob_ch?0xB0u:0xBFu,a,b),TO_USB|TO_BLE);}
+static void knob_control(uint32_t a,uint32_t b){ctl_send(pkt3((KOALA || proj.knob_ch)?0xB0u:0xBFu,a,b),TO_USB|TO_BLE);}
 /* PLAY: DAW mode asks the script (CC110/111 on channel 16); APPS mode sends MIDI Start / Stop, which apps such as
  * Koala Sampler follow, and starts the local transport from the top. */
 static void transport_out(int on)
@@ -78,7 +79,7 @@ static void key_up(int k)
     }
     ui.key_pending[k]=0;
     ui.key_count[k]=0;
-    ui.down&=~(1u<<k);
+    ui.down&=~(1u<<k);ui.learn_held&=~(1u<<k);
     plat_unlock(f);
 }
 /* SEL held: the keys build the MEMORY chord (played as single notes while learning). */
@@ -87,7 +88,7 @@ static int learn_key(int k,int n,uint32_t vel)
     int i;
     for(i=0;i<ui.learn_n && ui.learn[i]!=n;i++);
     if(i==ui.learn_n && ui.learn_n<MAX_VOICING)ui.learn[ui.learn_n++]=(uint8_t)n;
-    ui.sel_used=1;
+    ui.sel_used=1;ui.learn_held|=1u<<k;
     ui.down|=1u<<k;ui.key_vel[k]=(uint8_t)vel;ui.key_arp[k]=0;ui.key_pending[k]=0;
     ui.key_note[k][0]=(uint8_t)n;ui.key_count[k]=1;
     bus_on(n,vel);
@@ -103,6 +104,16 @@ static void key_down(int k,uint32_t vel)
     uint32_t f=plat_lock();
     if(!ui.revoicing && (plat_buttons()>>B_SEL&1u)){learn_key(k,n,vel);plat_unlock(f);return;}
     ui.down|=1u<<k;ui.key_vel[k]=(uint8_t)vel;
+    if(PADS){
+        /* Store the actual note per key. A bank change cannot redirect Note Off. */
+        for(i=0;i<16 && WHITE_K[i]!=k;i++);
+        if(i==16){ui.down&=~(1u<<k);plat_unlock(f);return;}
+        n=36+16*ui.pad_bank+i;
+        ui.pad_at[i]=plat_ms();
+        ui.key_note[k][0]=(uint8_t)n;ui.key_count[k]=1;
+        ui.key_arp[k]=ui.key_pending[k]=0;
+        bus_on(n,vel);plat_unlock(f);return;
+    }
     ui.key_count[k]=(uint8_t)note_voicing(n,ui.key_note[k]);
     ui.key_arp[k]=proj.arp_on;ui.key_pending[k]=0;
     for(i=0;i<ui.key_count[k];i++){
@@ -143,7 +154,9 @@ static void revoice(int octave_delta,int arp_toggle)
 {
     uint32_t flags=plat_lock(),held=ui.down;uint8_t velocity[NKEYS];int i;
     memcpy(velocity,ui.key_vel,sizeof velocity);
-    all_keys_up();arp_clear();
+    held&=~ui.learn_held;
+    for(i=0;i<NKEYS;i++)if(held>>i&1u)key_up(i);
+    arp_clear();
     proj.octave=(int8_t)clamp(proj.octave+octave_delta,-3,3);
     if(arp_toggle){proj.arp_on=(uint8_t)!proj.arp_on;if(proj.arp_on)CHORD_ON=0;}
     ui.revoicing=1;
@@ -190,10 +203,12 @@ static void midi_in(void)
     /* A sustained feedback flood must not starve key releases or encoder scans. */
     while(budget-- && plat_midi_in(&pkt,&port)){
         uint32_t st=(pkt>>8)&255u,n=(pkt>>16)&127u,v=(pkt>>24)&127u;
+        /* Filter clock before TRS thru too, or the phone hears two masters. */
+        if((st==0xF2u || st==0xF8u || st==0xFAu || st==0xFBu || st==0xFCu)
+           && !clock_accept(port,st))continue;
         if(port==PORT_TRS)ctl_send(pkt&~0xF0u,TO_USB|TO_BLE);
         /* No USB/BLE feedback echo and no synth queue in this MIDI-only app. */
         if(st>=0xF8u){
-            if(proj.clock_out && st!=0xFCu)continue;   /* the master obeys only Stop from others */
             engine_midi_clock(st);
             if(st==0xFAu || st==0xFBu)ui.playing=1;
             if(st==0xFCu){ui.playing=0;heard_clear();if(ui.sustain)sustain_set(0);}
@@ -201,13 +216,16 @@ static void midi_in(void)
         }
         if(st==0xF2u){engine_song_position(n|(v<<7));continue;}
         if(st==0xBFu){
+            if(proj.host_mode!=HOST_DAW)continue;
+            if(n>=114u && n<=116u && (CLOCK_SEND ||
+                (arp_engine.have_clock && plat_ms()-arp_engine.last_clock<500u && port!=arp_engine.clock_port)))continue;
             if(n>=20u&&n<=23u)proj.val[0][n-20u]=(uint8_t)v;
             if(n>=24u&&n<=27u)proj.val[1][n-24u]=(uint8_t)v;
             if(n==113u)ui.fx_on=(uint8_t)!!v;
-            if(n==114u){ui.tempo_hi=(uint8_t)v;ui.tempo_pending=1;}
-            if(n==115u && ui.tempo_pending){
+            if(n==114u){ui.tempo_hi=(uint8_t)v;ui.tempo_pending=1;ui.tempo_port=(uint8_t)port;ui.tempo_at=plat_ms();}
+            if(n==115u && ui.tempo_pending && port==ui.tempo_port && plat_ms()-ui.tempo_at<250u){
                 uint32_t value=((uint32_t)ui.tempo_hi<<7)|v,f=plat_lock();
-                if(value>=200u && value<=9990u){engine_tempo(value);arp_engine.daw_tempo_valid=1;}
+                if(value>=200u && value<=9990u){engine_tempo(value);arp_engine.daw_tempo_valid=1;arp_engine.tempo_port=(uint8_t)port;arp_engine.tempo_at=plat_ms();}
                 plat_unlock(f);ui.tempo_pending=0;
             }
             if(n==116u){
@@ -239,7 +257,8 @@ static void midi_in(void)
 static void save_now(void)
 {
     ui.save_done=1;
-    if(ui.down||ui.playing||arp_engine.count||generator.running||ui.sustain||plat_ms()<ui.touch_until){say("RELEASE KEYS", "STOP BEFORE SAVE");return;}
+    if(ui.down||ui.playing||arp_engine.count||generator.running||ui.sustain){say("RELEASE KEYS", "STOP BEFORE SAVE");return;}
+    if(plat_ms()<ui.touch_until){say("KNOB ACTIVE","WAIT 1S THEN SAVE");return;}
     if(project_save()==0){ui.dirty=0;ui.saves++;ui.saved_until=plat_ms()+600u;say("SETTINGS SAVED",0);}
     else say("FLASH SAVE FAILED",0);
 }
@@ -248,10 +267,10 @@ static void save_if_idle(void)
 static void local_tempo(int delta)
 {
     uint32_t f=plat_lock();engine_tempo((uint32_t)clamp((int32_t)proj.bpm10+delta,200,9990));plat_unlock(f);
-    noct_control(114,proj.bpm10>>7);noct_control(115,proj.bpm10&127u);ui.dirty=1;
+    if(!proj.host_mode){noct_control(114,proj.bpm10>>7);noct_control(115,proj.bpm10&127u);}ui.dirty=1;
 }
 static void cycle_clock(void)
-{proj.clock=(uint8_t)((proj.clock+1)%NCLK);revoice(0,0);say("SYNC",proj.clock==CLK_AUTO?"AUTO":proj.clock==CLK_EXT?"EXTERNAL":"INTERNAL");ui.page=PAGE_SYNC;}
+{uint32_t f=plat_lock();proj.clock=(uint8_t)((proj.clock+1)%NCLK);clock_reset_source();plat_unlock(f);say("SYNC",proj.clock==CLK_AUTO?"AUTO":proj.clock==CLK_EXT?"EXTERNAL":"INTERNAL");ui.page=PAGE_SYNC;}
 /* GLO on the SYNC page: tap tempo (average of the last four taps, sent to the DAW like any BPM change). */
 static void tap_tempo(uint32_t t)
 {
@@ -283,8 +302,20 @@ static void chord_learned(void)
     for(int i=0;i<n;i++)proj.custom[i]=(uint8_t)clamp(sorted[i]-low,0,36);
     proj.custom_n=(uint8_t)n;CHORD_TYPE=CH_CUSTOM;ui.dirty=1;
 }
+static void pad_layout(int keys)
+{
+    if(!KOALA || proj.koala_keys==keys)return;
+    uint32_t f=plat_lock();
+    all_keys_up();arp_clear();if(ui.sustain)sustain_set(0);
+    proj.koala_keys=(uint8_t)keys;ui.dirty=1;plat_unlock(f);
+}
 static void button_down(int b)
 {
+    if(PADS && (b==B_SEL || b==B_ARP))pad_layout(1);
+    if(PADS && (b==B_OCTDN || b==B_OCTUP)){
+        ui.pad_bank=(uint8_t)clamp((int)ui.pad_bank+(b==B_OCTUP?1:-1),0,3);
+        memset(ui.pad_at,0,sizeof ui.pad_at);ui.msg_until=0;return;
+    }
     switch(b){
     case B_SEL:
         ui.sel_used=0;ui.learn_n=0;
@@ -308,6 +339,7 @@ static void button_down(int b)
         break;
     case B_REC:
         if(ui.btn>>B_FX&1u){ui.fx_used=1;panic();}
+        else if(KOALA){knob_control(28,127);knob_control(28,0);}
         else{noct_recording=!noct_recording;noct_control(112,127);}
         break;
     case B_ENV:
@@ -325,7 +357,8 @@ static void button_up(int b)
 {
     switch(b){
     case B_ARP:if(!ui.arp_used && plat_ms()-ui.arp_t<350u){revoice(0,1);say("ARPEGGIATOR",proj.arp_on?"ON":"OFF");}break;
-    case B_FX:if(!ui.fx_used){noct_control(113,127);ui.fx_on=!ui.fx_on;say("DAW FX",ui.fx_on?"ON":"BYPASS");}break;
+    case B_FX:if(!ui.fx_used && KOALA){knob_control(29,127);knob_control(29,0);break;}
+        if(!ui.fx_used){noct_control(113,127);ui.fx_on=!ui.fx_on;say("DAW FX",ui.fx_on?"ON":"BYPASS");}break;
     case B_ENV:if(ui.sustain)sustain_set(0);break;
     case B_LFO:engine_mod(0);break;
     case B_SAVE:if(!ui.save_done)save_now();break;
@@ -341,6 +374,10 @@ static void button_up(int b)
     }
     case B_HOME:
         ui.page=PAGE_DAW;
+        if(KOALA){
+            if(plat_ms()-ui.home_t>=600u)pad_layout(!proj.koala_keys);
+            ui.msg_until=0;break;
+        }
         if(plat_ms()-ui.home_t>=600u){KNOB_MAP=!KNOB_MAP;ui.dirty=1;}
         say(KNOB_MAP?"MIDI MAP":"DAW MIXER","HOLD HOME TO SWITCH");break;
     case B_SEQ:
@@ -367,6 +404,7 @@ static void page_knob(int page,int i,int delta)
 {
     int compose=0,voice=0,revoice_keys=0;uint32_t f=plat_lock();
     if(page==PAGE_CHORD){
+        if(PADS)pad_layout(1);
         if(i==0){CHORD_TYPE=(uint8_t)clamp(CHORD_TYPE+delta,0,NCHORDS-1);voice=1;}
         if(i==1){proj.chord_voicing=(uint8_t)clamp(proj.chord_voicing+delta,0,NVOICINGS-1);revoice_keys=1;}
         if(i==2)proj.chord_strum=(uint8_t)clamp(proj.chord_strum+delta,0,NSTRUMS-1);
@@ -395,7 +433,7 @@ static void page_knob(int page,int i,int delta)
         if(i==2)proj.arp_oct=(uint8_t)clamp(proj.arp_oct+delta,1,3);
         if(i==3)proj.arp_gate=(uint8_t)clamp(proj.arp_gate+delta*5,10,100);
     }else if(page==PAGE_SYNC){
-        if(i==0)proj.clock=(uint8_t)clamp(proj.clock+delta,0,NCLK-1);
+        if(i==0){proj.clock=(uint8_t)clamp(proj.clock+delta,0,NCLK-1);clock_reset_source();}
         if(i==1){plat_unlock(f);local_tempo(delta*10);return;}
         if(i==2){
             /* VELOCITY: below 1 is SENSED (velocity from the keys); turning up from SENSED returns to fixed */
@@ -419,18 +457,31 @@ static void page_knob(int page,int i,int delta)
             proj.ble_off=(uint8_t)clamp(proj.ble_off-delta,0,1);
             if(off!=proj.ble_off){plat_unlock(f);plat_ble_enable(!proj.ble_off);ui.dirty=1;ui.msg_until=0;return;}
         }
-        if(i==1)proj.host_mode=(uint8_t)clamp(proj.host_mode+delta,0,1);
-        if(i==2){
-            int was=proj.clock_out;
-            proj.clock_out=(uint8_t)clamp(proj.clock_out+delta,0,1);
-            /* becoming the master: forget a followed clock so the internal tempo takes over at once */
-            if(proj.clock_out && !was){arp_engine.have_clock=0;arp_engine.phase=0;}
+        if(i==1){
+            int next=clamp(proj.host_mode+delta,0,HOST_KOALA);
+            if(next!=proj.host_mode){
+                if(ui.playing && proj.host_mode)transport_out(0);
+                ui.playing=noct_recording=ui.fx_on=0;
+                all_keys_up();engine_panic();if(ui.sustain)sustain_set(0);heard_clear();
+                generator.enabled=0;engine_transport(0,0);
+                proj.host_mode=(uint8_t)next;
+                clock_reset_source();arp_engine.daw_tempo_valid=ui.tempo_pending=0;
+                ui.pad_bank=0;proj.koala_keys=0;memset(ui.pad_at,0,sizeof ui.pad_at);
+                if(!next)noct_control(119,2);
+            }
         }
-        if(i==3)proj.knob_ch=(uint8_t)clamp(proj.knob_ch+delta,0,1);
+        if(i==2){
+            uint8_t *send=KOALA?&proj.koala_send:&proj.clock_out;
+            int was=*send;
+            *send=(uint8_t)clamp(was+delta,0,1);
+            if(*send!=was){clock_reset_source();arp_engine.daw_tempo_valid=ui.tempo_pending=0;}
+        }
+        if(i==3 && KOALA)pad_layout(delta>0);
+        else if(i==3)proj.knob_ch=(uint8_t)clamp(proj.knob_ch+delta,0,1);
     }
     plat_unlock(f);
     if(voice)chord_enable(1);
-    else if(revoice_keys && (page==PAGE_CHORD || proj.key_scale || (CHORD_ON && CHORD_TYPE>=CH_KEY && CHORD_TYPE<=CH_KEY7)))revoice(0,0);
+    else if(!PADS && revoice_keys && (page==PAGE_CHORD || proj.key_scale || (CHORD_ON && CHORD_TYPE>=CH_KEY && CHORD_TYPE<=CH_KEY7)))revoice(0,0);
     if(compose)generator_regenerate();
     ui.dirty=1;ui.msg_until=0;
 }
@@ -458,7 +509,7 @@ static void input(void)
         if(btn>>B_SEQ&1u)ui.seq_used=1;
         if(ui.page!=PAGE_DAW)page_knob(ui.page,i,e);
         else{
-            int mode=KNOB_MAP?1:0,value=clamp(proj.val[mode][i]+e,0,127);
+            int mode=(KOALA || KNOB_MAP)?1:0,value=clamp(proj.val[mode][i]+e,0,127);
             if(value!=proj.val[mode][i]){proj.val[mode][i]=(uint8_t)value;knob_control((mode?24u:20u)+(uint32_t)i,(uint32_t)value);}
         }
         ui.touched=(int8_t)i;ui.touch_until=plat_ms()+600u;
@@ -490,7 +541,7 @@ void ui_init(void)
     ui.master_sent=(int16_t)clamp(ui.master_raw*127/4000,0,127);
     noct_recording=0;noct_transition=plat_ms()+500u;
     touch_on(0);touch_apply();lcd_fill(0,0,240,240,K_BG);
-    noct_control(119,2); /* Unified preset handshake; never selects a DAW. */
+    if(!proj.host_mode)noct_control(119,2); /* Unified preset handshake; never selects a DAW. */
 }
 #include "lighting.c"
 void ui_input_only(void){input();lighting_update();}

@@ -11,7 +11,17 @@ const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
 const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
 const MAXDATA = 512;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const IS_OTA = (id) => /^ota-/i.test(id.model);
+const IS_OTA = (id) => /^ota-FM-1$/i.test(id.model);
+export const fmPorts = ports => [...ports.values()].filter(p =>
+  p.state !== "disconnected" && /fm-?1|noct|felucca|\bota\b/i.test(p.name || ""));
+
+// Require one matching pair. A name match alone never authorizes a write.
+export function singlePair(access, selected) {
+  const inputs = fmPorts(access.inputs), outputs = fmPorts(access.outputs);
+  if (inputs.length !== 1 || outputs.length !== 1 || inputs[0].name !== outputs[0].name) return null;
+  if (selected && (inputs[0].id !== selected.inputId || outputs[0].id !== selected.outputId)) return null;
+  return {input:inputs[0], output:outputs[0]};
+}
 
 // M-VAVE's FM1 Open firmware (V10, 2026-10): its updater takes only a package it has been told about
 // first (cmd 49 reads its state, cmd 50 arms it with the image length and the package's SHA-256); then
@@ -142,25 +152,25 @@ async function query(link, cmd, payload = []) {
 }
 
 export class Updater {
-  constructor(access, log) {
+  constructor(access, log, selected = null) {
+    this.selected = selected;
     this.access = access;
     this.log = log || (() => {});
   }
 
-  // every in/out pair with the same port name that answers the handshake
   async find(filter) {
-    const outs = [...this.access.outputs.values()];
-    for (const input of this.access.inputs.values()) {
-      if (input.state === "disconnected") continue;
-      if (!/fm-?1|felucca|ota|composite|sinco|usb-midi/i.test(input.name || "")) continue;   // never probe other gear
-      const output = outs.find((o) => o.name === input.name) || (outs.length === 1 ? outs[0] : null);
-      if (!output) continue;
-      try { await input.open(); await output.open(); } catch (_) { continue; }
-      const link = new Link(input, output);
-      const id = await handshake(link, 2);
-      if (id && (!filter || filter(id))) return { link, id, name: input.name };
-      link.close();
-    }
+    const pair = singlePair(this.access, this.selected);
+    if (!pair) return null;
+    const {input, output} = pair;
+    try { await input.open(); await output.open(); } catch (_) { return null; }
+    const link = new Link(input, output);
+    const id = await handshake(link, 2);
+    const current = singlePair(this.access, this.selected);
+    if (id && current?.input === input && current.output === output &&
+        (!this.selected || id.text === this.selected.text) &&
+        (id.model === "FM-1" || IS_OTA(id)) && (!filter || filter(id)))
+      return {link, id, name:input.name};
+    link.close();
     return null;
   }
 
@@ -217,6 +227,7 @@ export class Updater {
     const s1 = await this.serve(dev.link, image, 0xE0000000, 8000, (n) => step("verify", n));
     dev.link.close();
     if (!s1.finished) throw fail(s1.lost ? "lost" : "stopped", `the device ${s1.lost ? "was disconnected" : "stopped"} after ${s1.served} requests: nothing was written`);
+    this.selected = null; // Only the expected FM-1 loader can now answer on a new port.
     step("loader");
     await sleep(3000);
     const ota = await this.waitFor(IS_OTA, 30000);
@@ -266,6 +277,8 @@ export class Updater {
   async resume(image, onStep) {
     const ota = await this.find(IS_OTA);
     if (!ota) return false;
-    return (await this.write(ota, image, onStep || (() => {}))).finished;
+    const result = await this.write(ota, image, onStep || (() => {}));
+    if (result.finished) this.selected = null;
+    return result.finished;
   }
 }
