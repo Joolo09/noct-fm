@@ -41,7 +41,7 @@ const ids=Array.from(html.matchAll(/\bid="([^"]+)"/g),m=>m[1]);
 assert.equal(new Set(ids).size,ids.length,'Page IDs must be unique');
 assert.match(html,/id="install-device" disabled/);
 assert.match(html,/id="ack" type="checkbox"/);
-assert.match(html,/installer\.js\?v=8/);
+assert.match(html,/installer\.js\?v=9/);
 assert.match(html,/id="read-log" class="secondary" disabled/);
 
 // Read-only Bluetooth diagnostics: log frames and the newest disconnect reason.

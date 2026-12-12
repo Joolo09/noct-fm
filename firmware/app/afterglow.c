@@ -64,6 +64,8 @@ static void ag_chips(int y,uint16_t accent)
         int x=8+i*57,on=generator.running && (unsigned)i==bar;
         ag_panel(x,y,54,14,on?ag_mix(RGB(20,20,40),accent,120):RGB(18,20,38),on?K_TEXT:ag_mix(RGB(40,38,66),accent,70));
         bar_symbol(name,p,i,GEN_SCALE);
+        if(text_w(&FONT_XS,name)>52)
+            chord_symbol(name,p,i*2+(on && generator.step%16u>=8u),GEN_SCALE);
         noct_center(x+27,y+1,&FONT_XS,name,on?K_TEXT:ag_mix(K_DIM,accent,60));
     }
 }
@@ -182,8 +184,8 @@ static void ag_roll(uint16_t accent)
     ag_panel(8,60,224,44,RGB(12,16,33),ag_mix(RGB(39,34,62),accent,75));
     for(int row=0;row<5;row++)cv_rect(9,64+row*8,222,1,RGB(24,27,48));
     unsigned split=PLAN_SPLIT(p,bar);
-    if(GEN_HAS_CHORDS(p->mode))for(int i=0;i<16;i++)if(chord_trigger(p->style,(unsigned)i,split)){
-        int x=10+i*14,len=(int)(chord_length(p->style,split)/6u)*14*p->gate/100,n=p->voices[bar*2u+(i>=8)];
+    if(GEN_HAS_CHORDS(p->mode))for(int i=0;i<16;i++)if(chord_trigger(p,bar,(unsigned)i)){
+        int x=10+i*14,len=(int)chord_length(p,bar,(unsigned)i)*14*p->gate/600,n=p->voices[bar*2u+(i>=8)];
         if(x+len>228)len=228-x;
         if(len<4)len=4;
         for(int v=0;v<n;v++){
@@ -331,7 +333,11 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
         }
         cv_text(9,71,&FONT_XS,CHORD_ON?"HOLD SEL + KEYS: LEARN CHORD":"SEL: CHORDS  SEL+KEYS: LEARN",K_DIM);
     }else if(page==PAGE_GEN){
-        cv_text(9,3,&FONT_XS,"COMPOSE  /  1 OF 3",accent);
+        cv_text(9,3,&FONT_XS,"COMPOSE",accent);
+        ag_panel(60,2,47,13,RGB(28,27,50),GEN_FRESH?K_MINT:K_HOT);
+        noct_center(83,3,&FONT_XS,GEN_FRESH?"FRESH":"LOCK",GEN_FRESH?K_MINT:K_HOT);
+        p=put_s(text,"TAKE ");put_u(p,proj.gen_seed%10000u);
+        cv_text(114,3,&FONT_XS,text,K_DIM);
         cv_text(8,17,&FONT_B,proj.gen_mode==GM_BOTH?"MELODY + CHORDS":proj.gen_mode==GM_FULL?"BASS+CHORDS+MELODY":GEN_MODE_NAME[proj.gen_mode],K_TEXT);
         p=note_text(text,music_midi_pitch(GEN_ROOT+12*proj.octave));p=put_s(p," ");p=put_s(p,SCALE_NAME[GEN_SCALE]);
         p=put_s(p,"  #");if(GEN_VAR<100u)p=put_s(p,GEN_VAR<10u?"00":"0");p=put_u(p,GEN_VAR);p=put_s(p," ");
@@ -473,7 +479,7 @@ static void noct_draw(void)
         if(waiting_clock() && arp_engine.have_clock)put_s(text,"CLOCK LOST / WAITING FOR SYNC");
         else if(page==PAGE_DAW && KOALA)put_s(text,PADS?"WHITE KEYS: PADS / OCT: BANK":"HOLD HOME: LIVE PADS");
         else if(generator.pending)put_s(text,"NEXT BAR / HOME: DAW");
-        else if(page==PAGE_GEN)put_s(text,"ALGO: PHRASES  EDIT: NEW SEED");
+        else if(page==PAGE_GEN)put_s(text,GEN_FRESH?"SEQ+FX: LOCK   EDIT: NEW TAKE":"SEQ+FX: FRESH   EDIT: NEW TAKE");
         else if(page==PAGE_FEEL)put_s(text,"SEQ: RUN/STOP  SEQ+EDIT: UNDO");
         else if(page==PAGE_STYLE)put_s(text,"PRESET: PAGES  SEQ: RUN/STOP");
         else if(page==PAGE_SYNC)put_s(text,"GLO: TAP TEMPO  PRESET: LINK");

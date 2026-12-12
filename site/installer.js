@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import { Updater, fmPorts, singlePair } from './lib/fm1ota.js?v=2';
-import { verifyPackage } from './verify.js?v=6';
-import { readReleaseManifest, loadVerifiedRelease } from './releases.js?v=5';
-import { t, onLang } from './i18n.js?v=4';
+import { verifyPackage } from './verify.js?v=7';
+import { readReleaseManifest, loadVerifiedRelease } from './releases.js?v=6';
+import { t, onLang } from './i18n.js?v=5';
 import { readDeviceLog, lastDisconnect } from './diag.js?v=1';
 const $ = id => document.getElementById(id);
 let midi, updater, connected, meta, image, writing = false, loading = false;

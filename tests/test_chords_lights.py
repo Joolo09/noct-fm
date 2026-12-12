@@ -133,7 +133,7 @@ class ChordLightTests(unittest.TestCase):
             'expect led_dim_keys 576','key 26 up','expect led_keys 0','expect led_dim_keys 0'])
 
     def test_generator_stop_clears_its_lights_but_keeps_a_held_keyboard_note(self):
-        scenario(['wait 800','key 7 down','spin PRESET 2','spin K1 2','tap SEQ',
+        scenario(['wait 800','key 7 down','spin PRESET 2','spin K1 -2','tap SEQ',
             'wait 300','midi USB FC 00 00','expect active 1','expect led_keys 128',
             'key 7 up','expect led_keys 0'])
 

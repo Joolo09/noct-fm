@@ -277,11 +277,17 @@ void engine_play(int on){engine_transport(on,0);}
 void engine_reset_tempo(void){arp_engine.phase=0;}
 static int eng_arp_note(void){return arp_engine.note==255u?-1:arp_engine.note;}
 static int eng_pool(uint8_t *out){int i;for(i=0;i<arp_engine.count;i++)out[i]=arp_engine.order[i];return arp_engine.count;}
-static void midi_engine_init(void)
+static void midi_engine_init(int defaults)
 {
     bus_sustain(0);
     visual_note_serial=0;visual_last_note=0;
     memset(&arp_engine,0,sizeof arp_engine);arp_engine.note=255u;arp_engine.random=2463534242u;
-    memset(&generator,0,sizeof generator);generator.melody_note=generator.bass_note=255;generator_regenerate();
+    memset(&generator,0,sizeof generator);generator.melody_note=generator.bass_note=255;
+    generator.stream=proj.gen_seed ^ music_entropy();
+    /* The factory preview also varies on boot. Saved choices stay
+     * browsable until the first start, with undo back to the saved take. */
+    if(defaults && GEN_FRESH && GEN_IS_JAM)
+        proj.gen_seed=music_next_seed();
+    generator_regenerate();
     for(int i=0;i<128;i++){note_owners[i]=0;gen_owners[0][i]=gen_owners[1][i]=0;}
 }

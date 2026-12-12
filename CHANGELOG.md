@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.7
+
+- FRESH composes on explicit starts. SEQ + FX locks the current take for recording and recall with SAVE. Transport Continue, seek and feedback keep the take.
+- FULL + JAM combines a four-bar harmonic arc with chord-aware melodic accents, evolving bass patterns, inversions and syncopated GROOVE chords.
+- Undo restores the previous progression, seed and variation. Explicit choices survive the next start. Koala LIVE keeps the bank controls.
+- Simulator tests cover generated MIDI, ownership, transport, older settings and locked recall. Physical timing and compatibility remain unverified.
+
 ## 0.9.6
 
 - KOALA LIVE sends sample notes 36–99, controls and panic on channel 10. Set Koala MIDI Channel to 10 and Keyboard Mode MIDI Channel to 1. KEYS stays on channel 1.

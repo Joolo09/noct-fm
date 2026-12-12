@@ -4,14 +4,14 @@
  *
  * Phrase model (all integer, seeded, reproducible after SAVE):
  *   bar 1  motif      bar 2  answer      bar 3  contrast / climax      bar 4  cadence on the tonic
- * Eight melody characters (flow, arpeggio, riff, sequence, pedal, leaps, call and response; AUTO picks
+ * Thirteen melody characters (flow, arpeggio, riff, sequence, pedal, leaps, call and response; AUTO picks
  * one per phrase), 24 progressions per scale family with half-bar chord changes, five chord colours.
  * ALGORITHM browses 1000 variations of the current seed; turning back returns the same phrases.
  */
 enum { GM_MELODY, GM_CHORDS, GM_BOTH, GM_BASS, GM_FULL };
-enum { ST_HOLD, ST_PULSE, ST_OFFBEAT, ST_BROKEN };
+enum { ST_HOLD, ST_PULSE, ST_OFFBEAT, ST_BROKEN, ST_GROOVE };
 static const char *const GEN_MODE_NAME[NGMODES]={"MELODY","CHORDS","BOTH","BASS","FULL"};
-static const char *const STYLE_NAME[NSTYLES]={"HOLD","PULSE","OFFBEAT","BROKEN"};
+static const char *const STYLE_NAME[NSTYLES]={"HOLD","PULSE","OFFBEAT","BROKEN","GROOVE"};
 static const char *const SWING_NAME[NSWING]={"STRAIGHT","LIGHT 58%","TRIPLET 67%","HARD 75%"};
 static const uint8_t SWING_TICKS[NSWING]={0,1,2,3};   /* delay of odd sixteenths, in 24 PPQN ticks */
 #define GEN_HAS_MELODY(m) ((m)==GM_MELODY || (m)==GM_BOTH || (m)==GM_FULL)
@@ -30,7 +30,7 @@ typedef struct {
     uint8_t melody[64],bass[64];
     int8_t accent[64];                 /* velocity offsets, 0 when HUMAN is 0 */
     uint8_t chords[8][4],degree[8],color[8],voices[8];   /* per half bar (equal halves when a bar has one chord) */
-    uint16_t rhythm[4],bass_rhythm[4];
+    uint16_t rhythm[4],bass_rhythm[4],chord_rhythm[4];
     uint8_t split;                     /* bit per bar: the chord changes at beat 3 */
     uint8_t mode,gate,style,swing,minor,character,progression,form;
 } composition_t;
@@ -41,9 +41,13 @@ static struct {
     uint8_t notes[4],count,melody_note,bass_note;
     uint8_t chord_slot,bass_slot;      /* the channel slot each sounding part was started on (SPLIT may change) */
     uint16_t cursor,chord_gate,melody_gate,bass_gate;
-    uint32_t history[8];               /* previous seeds for undo (UI thread only) */
-    uint16_t history_var[8];
-    uint8_t history_n;
+    struct {
+        uint32_t seed;
+        uint16_t variation;
+        uint8_t progression,jam,degree[8];
+    } history[8];
+    uint32_t stream;
+    uint8_t history_n,prepared;   /* play an explicit EDIT, ALGORITHM or undo once before rerolling */
 } generator;
 /* Degrees per half bar (0 = I/i). The first eight keep one chord per bar (as in 0.8.0). */
 static const uint8_t PROGRESSIONS[2][NPROGS][8]={
@@ -62,6 +66,27 @@ static const uint8_t PROGRESSIONS[2][NPROGS][8]={
 static uint32_t music_random(uint32_t *state)
 {*state^=*state<<13;*state^=*state>>17;*state^=*state<<5;return *state;}
 static unsigned music_pick(uint32_t *state,unsigned n){return n?music_random(state)%n:0u;}
+/* Musical entropy only. Read the already-running clock, never write flash or
+ * change timer configuration. Host scenarios can supply a repeatable stream. */
+#ifdef PLAT_HOST
+static double now_ns(void);
+#endif
+static uint32_t music_entropy(void)
+{
+#ifdef PLAT_HOST
+    const char *fixed=getenv("NOCT_TEST_SEED");
+    if(fixed)return (uint32_t)strtoul(fixed,0,10);
+    return (uint32_t)(uint64_t)now_ns();
+#else
+    return fm1_ticks() ^ (plat_ms()*0x9E3779B9u) ^ (plat_master()<<19);
+#endif
+}
+static uint32_t music_next_seed(void)
+{
+    uint32_t x=(generator.stream+=0x9E3779B9u) ^ music_entropy();
+    x^=x>>16;x*=0x7FEB352Du;x^=x>>15;x*=0x846CA68Bu;x^=x>>16;
+    return x?x:1u;
+}
 static int scale_pitch(int degree,const uint8_t *scale)
 {
     int octave=0;while(degree<0){degree+=7;octave--;}
@@ -101,9 +126,8 @@ static char *roman(char *out,unsigned scale,int degree)
     return out;
 }
 /* Roman numerals of a progression, e.g. "i-VI-III-VII"; a bar with two chords reads "V/vi". */
-static char *harmony_text(char *out,unsigned scale,unsigned prog)
+static char *harmony_text(char *out,unsigned scale,const uint8_t *d)
 {
-    const uint8_t *d=PROGRESSIONS[SCALE_MINOR[scale%NGSCALES]][prog%NPROGS];
     for(int bar=0;bar<4;bar++){
         if(bar)*out++='-';
         out=roman(out,scale,d[bar*2]);
@@ -114,12 +138,35 @@ static char *harmony_text(char *out,unsigned scale,unsigned prog)
 }
 static const char *harmony_now(void)
 {
-    static char text[48];char *p=text;
-    if(proj.gen_progression>=NPROGS){
-        const char *a="AUTO ";while(*a)*p++=*a++;
-        harmony_text(p,GEN_SCALE,generator.plan[generator.pending?generator.pending-1u:generator.active].progression);
-    }else harmony_text(text,GEN_SCALE,proj.gen_progression);
+    static char text[48];
+    unsigned pending=generator.pending;
+    const composition_t *p=&generator.plan[pending?pending-1u:generator.active];
+    harmony_text(text,GEN_SCALE,p->degree);
     return text;
+}
+
+/* JAM: departure, motion, preparation, resolution. The final tonic
+ * supports the melodic landing. A passing chord can lead into the next
+ * bar, while bar one always leaves a full bar for the opening hook. */
+static void compose_harmony(uint32_t seed,int minor,uint8_t *d)
+{
+    static const uint8_t opening[2][5]={{0,5,3,2,1},{0,5,2,3,6}};
+    static const uint8_t middle[2][6]={{3,5,1,2,4,0},{5,3,2,6,4,0}};
+    static const uint8_t closing[2][4]={{4,3,4,4},{4,6,3,4}};
+    uint32_t r=seed^0xA7D83119u;
+    unsigned first=seed%5u,second=music_pick(&r,6);
+    d[0]=d[1]=opening[minor][first];
+    d[4]=d[5]=closing[minor][music_pick(&r,4)];
+    for(unsigned i=0;i<6;i++){
+        uint8_t next=middle[minor][(second+i)%6u];
+        if(next && next!=d[0] && next!=d[4]){d[2]=d[3]=next;break;}
+    }
+    d[6]=d[7]=0;
+    if(music_pick(&r,3)){
+        uint8_t lead=d[4]==4?(minor?3:1):d[4]==6?5:0;
+        if(lead!=d[2])d[3]=lead;
+    }
+    if(d[4]!=4 && music_pick(&r,2))d[5]=4;
 }
 
 /* ---- composition (UI thread) */
@@ -232,7 +279,9 @@ static void generator_regenerate(void)
     uint32_t random=gen_effective_seed();
     /* HARMONY AUTO (the value after the 24 progressions): each variation picks its own progression. */
     int prog=proj.gen_progression<NPROGS?proj.gen_progression:(int)music_pick(&random,NPROGS);
+    uint8_t jam[8];
     const uint8_t *progression=PROGRESSIONS[minor][prog];
+    if(GEN_IS_JAM){compose_harmony(random,minor,jam);progression=jam;}
     int base=60,range=GEN_OCTAVES*7,previous[4];
     int transpose=(int)GEN_ROOT-60+12*proj.octave,density=GEN_DENSITY;
     int lift=(proj.gen_mode==GM_BOTH || proj.gen_mode==GM_FULL)?12:0;
@@ -287,6 +336,20 @@ static void generator_regenerate(void)
     static const int8_t shapes[4][4]={{0,1,3,0},{0,1,2,3},{2,1,0,1},{0,2,0,2}};   /* arch, rise, fall, wave */
     /* Harmony: half-bar chords with their colours, voiced nearest the previous chord. */
     previous[0]=base-12;previous[1]=base-8;previous[2]=base-5;previous[3]=base-1;
+    /* Start each take in a different inversion, then minimize voice motion.
+     * Keep this independent of rhythm, density and melody edits. */
+    uint32_t harmony_rng=gen_effective_seed();
+    int inversion=(int)music_pick(&harmony_rng,3);
+    /* A syncopated comping pattern and a shorter answer. Every hit
+     * is a complete chord, including the beat-three change. */
+    static const uint16_t comp[]={0x0041,0x0401,0x1041,0x0109,0x0441,0x1101,0x0411,0x1009};
+    uint32_t comp_rng=harmony_rng^0x510E527Fu;
+    int pattern=(int)music_pick(&comp_rng,8);
+    for(int bar=0;bar<4;bar++){
+        uint16_t mask=bar==3?1u:comp[bar==1?(pattern+3)%8:pattern];
+        if(progression[2*bar]!=progression[2*bar+1])mask|=1u<<8;
+        p->chord_rhythm[bar]=mask;
+    }
     for(int half=0;half<8;half++){
         int degree=progression[half];
         p->degree[half]=(uint8_t)degree;
@@ -295,14 +358,18 @@ static void generator_regenerate(void)
             memcpy(p->chords[half],p->chords[half-1],4);continue;
         }
         if(half&1)p->split|=(uint8_t)(1u<<(half/2));
-        unsigned color=chord_color(&random,degree,minor);
+        unsigned color=chord_color(&harmony_rng,degree,minor);
         int n=COLOR_COUNT[color],best=100000,chosen[4]={0,0,0,0};
         p->color[half]=(uint8_t)color;p->voices[half]=(uint8_t)n;
         for(int inv=0;inv<n;inv++)for(int oct=-2;oct<=0;oct++){
-            int candidate[4],cost=0;
+            int candidate[4]={0},cost=0,below=-100;
+            if(!half && inv!=inversion)continue;
             for(int v=0;v<n;v++){
                 int member=v+inv;
                 candidate[v]=base+scale_pitch(degree+COLOR_TONES[color][member%n],scale)+12*(member/n+oct);
+                /* Inverted add9 can put the ninth above the wrapped root. */
+                if(candidate[v]<=below)candidate[v]+=12;
+                below=candidate[v];
                 if(GEN_OCTAVES>1 && v==n-1)candidate[v]+=12;
                 if(GEN_OCTAVES==3 && v==0)candidate[v]-=12;
                 if(candidate[v]<0 || candidate[v]>115){cost=100000;break;}
@@ -406,11 +473,25 @@ static void generator_regenerate(void)
                 int tonic=(range>=7 && music_abs(degree_now-7)<music_abs(degree_now))?7:0;
                 d=h==count-1?tonic:tonic+approach;
             }
+            int strong=GEN_IS_JAM && (s==0 || s==8) && !(bar==3 && h==count-1);
+            if(strong){
+                /* Keep strong accents inside the current chord, even
+                 * for wide interval motifs and pentatonic melodies. */
+                int target=fold_degree(d,range),distance=100;
+                for(int v=0;v<n;v++){
+                    int tone=(chord+COLOR_TONES[color][v])%7;
+                    if(skip>>tone&1u)continue;
+                    for(int t=tone;t<=range;t+=7){
+                        int cost=music_abs(t-target)+(t==last1 && t==last2?32:0);
+                        if(cost<distance){d=t;distance=cost;}
+                    }
+                }
+            }
             d=fold_degree(d,range);
             while(d>0 && (skip>>(d%7)&1u))d--;
             /* No note three times in a row (PEDAL repeats on purpose; the cadence is kept): the third moves
              * to the nearest playable degree, towards the middle first. */
-            if(character!=ML_PEDAL && d==last1 && d==last2 && !(bar==3 && h>=count-2)){
+            if(!strong && character!=ML_PEDAL && d==last1 && d==last2 && !(bar==3 && h>=count-2)){
                 static const int8_t tries[4]={1,-1,2,-2};
                 for(int t=0;t<4;t++){
                     int c=d+(d<center?tries[t]:-tries[t]);
@@ -423,6 +504,8 @@ static void generator_regenerate(void)
         }
     }
     /* Bass: chord roots low; FULL plays root / second chord or fifth / approach, BASS follows the melody's rhythm. */
+    static const uint16_t grooves[]={0x0101,0x4101,0x0141,0x1141,0x2109,0x4541,0x0905,0x5101};
+    unsigned groove=music_pick(&random,8);
     for(int bar=0;bar<4;bar++){
         int roots[2],fifth;
         for(int i=0;i<2;i++){roots[i]=base+scale_pitch(p->degree[bar*2+i],scale)-24;while(roots[i]>base-14)roots[i]-=12;}
@@ -430,7 +513,12 @@ static void generator_regenerate(void)
         int next_root=base+scale_pitch(p->degree[((bar+1)&3)*2],scale)-24;
         while(next_root>base-14)next_root-=12;
         if(p->mode==GM_BASS)p->bass_rhythm[bar]=p->rhythm[bar]?p->rhythm[bar]:1u;
-        else p->bass_rhythm[bar]=(uint16_t)(1u|1u<<8|((density>=6 && music_pick(&random,2))?1u<<14:0u));
+        else{
+            uint16_t pattern=density<4?0x0101:grooves[groove];
+            if(bar==2 && density>=6)pattern|=1u<<10;
+            if(bar==3 && density>=5)pattern|=1u<<14;
+            p->bass_rhythm[bar]=pattern;
+        }
         for(int s=0;s<16;s++)if(p->bass_rhythm[bar]>>s&1u){
             int root=roots[s>=8],pitch=root,last=!(p->bass_rhythm[bar]>>s>>1);
             if(!s || (s==8 && (p->split>>bar&1u)))pitch=root;
@@ -457,48 +545,102 @@ static void generator_regenerate(void)
 static void history_push(void)
 {
     if(generator.history_n<8u)generator.history_n++;
-    for(int i=7;i>0;i--){generator.history[i]=generator.history[i-1];generator.history_var[i]=generator.history_var[i-1];}
-    generator.history[0]=proj.gen_seed;generator.history_var[0]=(uint16_t)GEN_VAR;
+    for(int i=7;i>0;i--)generator.history[i]=generator.history[i-1];
+    generator.history[0].seed=proj.gen_seed;
+    generator.history[0].variation=(uint16_t)GEN_VAR;
+    generator.history[0].progression=proj.gen_progression;
+    generator.history[0].jam=(uint8_t)GEN_IS_JAM;
+    unsigned pending=generator.pending;
+    memcpy(generator.history[0].degree,generator.plan[pending?pending-1u:generator.active].degree,8);
 }
 static void gen_set_var(unsigned v){proj.gen_var_lo=(uint8_t)(v&255u);proj.gen_var_hi=(uint8_t)(v>>8);}
-/* New melody and rhythm (variation #000 of a new seed); the previous one is kept for undo (SEQ + EDIT). */
 static void generator_new_seed(int new_harmony)
 {
+    unsigned pending=generator.pending;
+    const composition_t *p=&generator.plan[pending?pending-1u:generator.active];
+    uint32_t old=gen_effective_seed();
     history_push();
-    music_random(&proj.gen_seed);
-    if(!proj.gen_seed)proj.gen_seed=978437u;
     gen_set_var(0);
-    if(new_harmony && proj.gen_progression<NPROGS){uint32_t r=proj.gen_seed;proj.gen_progression=(uint8_t)((proj.gen_progression+1u+music_pick(&r,NPROGS-1u))%NPROGS);}
+    if(new_harmony && !GEN_IS_JAM && proj.gen_progression<NPROGS)
+        proj.gen_progression=(uint8_t)((proj.gen_progression+1u+music_pick(&generator.stream,NPROGS-1u))%NPROGS);
+    /* Reject the previous harmony and starting inversion before doing
+     * the expensive composition. Bounded even for a stuck clock. */
+    uint32_t fallback=music_next_seed(),candidate=old==1u?2u:1u;
+    for(unsigned attempt=0;attempt<32;attempt++){
+        uint32_t seed=attempt<24?music_next_seed():fallback+attempt;
+        if(!seed || seed==old)continue;
+        candidate=seed;
+        uint32_t r=seed,prev=old;
+        if(GEN_IS_JAM){
+            uint8_t d[8];compose_harmony(seed,SCALE_MINOR[GEN_SCALE],d);
+            if(d[0]==p->degree[0])continue;
+            int duplicate=0;
+            for(int h=0;h<generator.history_n;h++){
+                int k=0;
+                while(k<8 && d[k]==generator.history[h].degree[k])k++;
+                if(k==8){duplicate=1;break;}
+            }
+            if(duplicate && attempt<24)continue;
+        }else if(proj.gen_progression>=NPROGS){
+            if(music_pick(&r,NPROGS)==p->progression)continue;
+        }else if(music_pick(&r,3)==music_pick(&prev,3))continue;
+        break;
+    }
+    proj.gen_seed=candidate;
     generator_regenerate();
+    generator.prepared=(uint8_t)!generator.running;
 }
-/* ALGORITHM: the next / previous variation of the same seed; the same number always gives the same phrase. */
+/* Explicit starts only. A loop, Continue or DAW status update is not a new take. */
+static int generator_start_take(void)
+{
+    int fresh=GEN_FRESH && !generator.prepared;
+    if(fresh)generator_new_seed(0);
+    generator.prepared=0;
+    return fresh;
+}
 static void generator_vary(int delta)
 {
     int v=((int)GEN_VAR+delta)%NVARS;
     if(v<0)v+=NVARS;
     gen_set_var((unsigned)v);
     generator_regenerate();
+    generator.prepared=(uint8_t)!generator.running;
 }
 static int generator_undo(void)
 {
     if(!generator.history_n)return 0;
-    proj.gen_seed=generator.history[0];gen_set_var(generator.history_var[0]);
-    for(int i=0;i<7;i++){generator.history[i]=generator.history[i+1];generator.history_var[i]=generator.history_var[i+1];}
+    proj.gen_seed=generator.history[0].seed;
+    gen_set_var(generator.history[0].variation);
+    proj.gen_progression=generator.history[0].progression;
+    proj.gen_policy=(proj.gen_policy&GEN_LOCKED)|generator.history[0].jam;
+    for(int i=0;i<7;i++)generator.history[i]=generator.history[i+1];
     generator.history_n--;
     generator_regenerate();
+    generator.prepared=(uint8_t)!generator.running;
     return 1;
 }
 
 /* ---- playback (timer) */
 #define PLAN_SPLIT(p,bar) ((p)->split>>((bar)&3u)&1u)
-static int chord_trigger(unsigned style,unsigned local,unsigned split)
+static int chord_trigger(const composition_t *p,unsigned bar,unsigned local)
 {
+    unsigned style=p->style,split=PLAN_SPLIT(p,bar);
+    if(style==ST_GROOVE)return (p->chord_rhythm[bar]>>local)&1u;
     if(style==ST_PULSE)return !(local%4u);
     if(style==ST_OFFBEAT)return local%4u==2u;
     if(style==ST_BROKEN)return !(local%2u);
     return !local || (split && local==8u);
 }
-static unsigned chord_length(unsigned style,unsigned split){return style==ST_PULSE?24u:style==ST_HOLD?(split?48u:96u):12u;}
+static unsigned chord_length(const composition_t *p,unsigned bar,unsigned local)
+{
+    if(p->style==ST_GROOVE){
+        unsigned end=local+1;
+        while(end<16 && !chord_trigger(p,bar,end))end++;
+        int swing=SWING_TICKS[p->swing];
+        return (unsigned)((int)(end-local)*6+((int)(end&1u)-(int)(local&1u))*swing);
+    }
+    return p->style==ST_PULSE?24u:p->style==ST_HOLD?(PLAN_SPLIT(p,bar)?48u:96u):12u;
+}
 static uint32_t gen_velocity(const composition_t *p,unsigned step,int extra)
 {return (uint32_t)clamp((int)proj.vel+p->accent[step&63u]+extra,1,127);}
 static void generator_chord_on(const composition_t *p,unsigned bar,unsigned local,unsigned remaining)
@@ -535,8 +677,8 @@ static void generator_step(unsigned step)
     if(!local)generator_apply();
     const composition_t *p=&generator.plan[generator.active];
     generator.step=(uint8_t)step;
-    if(GEN_HAS_CHORDS(p->mode) && chord_trigger(p->style,local,PLAN_SPLIT(p,bar)))
-        generator_chord_on(p,bar,local,chord_length(p->style,PLAN_SPLIT(p,bar))*p->gate/100u);
+    if(GEN_HAS_CHORDS(p->mode) && chord_trigger(p,bar,local))
+        generator_chord_on(p,bar,local,chord_length(p,bar,local)*p->gate/100u);
     if(GEN_HAS_BASS(p->mode) && (p->bass_rhythm[bar]>>local&1u)){
         generator_bass_off();generator.bass_note=p->bass[step];
         generator.bass_slot=(uint8_t)(proj.gen_split?2u:0u);
@@ -564,10 +706,11 @@ static void generator_clock(void)
         generator.resume_chord=0;
         if(GEN_HAS_CHORDS(p->mode)){
             unsigned trigger=local;
-            unsigned split=PLAN_SPLIT(p,bar);
-            while(trigger && !chord_trigger(p->style,trigger,split))trigger--;
-            if(chord_trigger(p->style,trigger,split)){
-                unsigned elapsed=within-trigger*6u,duration=chord_length(p->style,split)*p->gate/100u;
+            if((trigger&1u) && within%6u<SWING_TICKS[p->swing])trigger--;
+            while(trigger && !chord_trigger(p,bar,trigger))trigger--;
+            if(chord_trigger(p,bar,trigger)){
+                unsigned elapsed=within-trigger*6u-((trigger&1u)?SWING_TICKS[p->swing]:0u);
+                unsigned duration=chord_length(p,bar,trigger)*p->gate/100u;
                 if(elapsed && elapsed<duration)generator_chord_on(p,bar,trigger,duration-elapsed+1u);
             }
         }
@@ -591,6 +734,7 @@ static void generator_toggle(void)
     generator.preview=(uint8_t)(generator.enabled && !arp_engine.remote_running);
     generator.wait_bar=(uint8_t)(generator.enabled && arp_engine.remote_running && arp_engine.ticks%96u!=0);
     generator.cursor=arp_engine.remote_running?(uint16_t)(arp_engine.ticks%384u):0;
+    generator.step=(uint8_t)(generator.cursor/6u);
     if(!generator.enabled)generator_apply();
     plat_unlock(f);
 }

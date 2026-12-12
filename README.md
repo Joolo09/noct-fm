@@ -124,9 +124,9 @@ knobs to the DAW. Nothing on a settings page sends CC.
 | --- | --- | --- | --- | --- |
 | **DAW** | CC20 volume | CC21 pan | CC22 | CC23 |
 | **CHORDS** | Type (11) | Voicing | Strum 6–70 ms | Keys: chromatic / in scale |
-| **COMPOSE** | Mode: melody, chords, both, bass, full | Scale (8) | Root | Progression (24) or AUTO |
+| **COMPOSE** | Mode: melody, chords, both, bass, full | Scale (8) | Root | JAM, 24 progressions or AUTO |
 | **RHYTHM** | Notes per bar 0–16 | Note length | Swing | Human (velocity accents) |
-| **STYLE** | Chords: hold, pulse, offbeat, broken | Colour: triads, 7ths, add9, sus2, mixed | Range 1–3 oct | Melody character (AUTO + 13) |
+| **STYLE** | Chords: hold, pulse, offbeat, broken, groove | Colour: triads, 7ths, add9, sus2, mixed | Range 1–3 oct | Melody character (AUTO + 13) |
 | **ARP** | Rate | Order (7) | Octaves | Gate |
 | **SYNC** | Clock: auto, internal, external | BPM | Velocity; below 1 = sensed | Generator out: ch 1 / split |
 | **LINK** | Bluetooth on / off | DAW / APPS / KOALA | Clock out | Knob channel or LIVE 10 / KEYS 1 |
@@ -140,6 +140,7 @@ knobs to the DAW. Nothing on a settings page sends CC.
 | **SEL** | Chords on; again on the CHORDS page: off |
 | **SEL + 2–5 keys** | Learn a MEMORY chord |
 | **SEQ** | Generator start / stop |
+| **SEQ + FX** | Toggle FRESH / LOCK |
 | **SEQ + key** | Set the generator root |
 | **EDIT** | New seed (1000 new phrases); hold 0.6 s: also a new progression |
 | **SEQ + EDIT** | Undo, up to 8 steps |
@@ -159,8 +160,14 @@ There is no autosave: an orange square in the screen header means unsaved change
 
 ## The generator
 
-Press **SEQ** to play a looping 4-bar phrase. With the DAW stopped it previews locally; with the DAW playing it
-starts on the next bar and follows MIDI Clock. Changes apply from the next bar (`NEXT BAR` on screen).
+Press **SEQ** in DAW, APPS or KOALA KEYS. In Koala LIVE hold HOME for 0.6 seconds to enter KEYS first. SEQ in LIVE selects bank C.
+
+1. **SEQ + FX** switches between **FRESH** and **LOCK**. New projects use K1 **FULL**, K4 **JAM**. For an older setup, turn K1 fully clockwise and K4 fully counterclockwise on COMPOSE. Key and tempo stay under your control.
+2. **SEQ** starts a four-bar loop. In FRESH, stop and start again for new material. Explicit MIDI Start after Stop also refreshes an enabled generator. Continue, seek and DAW status messages preserve the take. With the DAW playing, the generator joins on the next bar.
+3. **EDIT** requests another take at the next bar. **ALGORITHM** selects a variation. **SEQ + EDIT** restores the previous seed, variation and harmony selection. A selection made while stopped plays once on the next start before automatic generation resumes.
+4. To keep a take, hold SEQ and tap FX for **LOCK**, then stop, release keys and press **SAVE**. SEQ recalls it after reboot. TAKE is a short display label. Power-on is silent.
+
+**JAM** builds progressions that resolve to the tonic and checks up to eight recent progressions. **GROOVE** on STYLE plays syncopated block chords with a longer final chord. Fixed progressions keep their roots while new takes vary the voicing. **SYNC → K4 SPLIT** routes melody, chords and bass to channels 1, 2 and 3.
 
 - **Phrase.** Motif, answer, contrast and a cadence that ends on the tonic. Each variation picks a form
   (AABA, ABAB, AAAB, ABAC, ABBA), answers the motif as it is, inverted or backwards, and shapes the line as an arch,
@@ -175,7 +182,7 @@ starts on the next bar and follows MIDI Clock. Changes apply from the next bar (
 - **Browsing.** Turn **ALGORITHM** to step through 1000 variations of the current seed; turning back returns the
   same phrase. **EDIT** picks a new seed. The variation number and all settings are kept by SAVE.
 
-For the widest variety: COMPOSE K4 → AUTO, STYLE K2 → MIXED, STYLE K4 → AUTO, then turn ALGORITHM.
+For more variety choose COMPOSE K4 → JAM, STYLE K2 → MIXED, STYLE K4 → AUTO, then turn ALGORITHM.
 
 ## Lights and screen
 
@@ -188,7 +195,7 @@ For the widest variety: COMPOSE K4 → AUTO, STYLE K2 → MIXED, STYLE K4 → AU
 
 ## Safety and recovery
 
-- 0.9.6 leaves the bootloader, OTA code on the device and partition boundaries unchanged.
+- 0.9.7 leaves the bootloader, OTA code on the device and partition boundaries unchanged.
 - Flash is written only when you press SAVE. Unknown or invalid settings fall back to defaults.
 - NOCT modifies BLE packet handling, reconnects and queueing. If a Bluetooth start ever crashes, fm1-base keeps
   Bluetooth off at the next boot, and two crashes while starting bring up a safe mode. A USB-only image is built
@@ -210,8 +217,8 @@ for t in tests/test_*.py; do python3 "$t"; done  # scenario tests on the real C 
 firmware/app/build/host/noct-usb_host tests/noct.ctl test-output
 node tests/installer.test.mjs
 python tools/emulator.py --port 8766            # interactive emulator at http://127.0.0.1:8766/
-sh build.sh --release 0.9.6                     # device image, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
-sh build.sh --no-ble --release 0.9.6            # USB-only image
+sh build.sh --release 0.9.7                     # device image, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
+sh build.sh --no-ble --release 0.9.7            # USB-only image
 ```
 
 - Firmware: [`firmware/app`](firmware/app) — `composer.c` (generator), `midi_engine.c` (clock, arp),

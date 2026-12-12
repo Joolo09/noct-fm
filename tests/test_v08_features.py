@@ -1,7 +1,7 @@
 """NOCT 0.8: composer 2.0, chord tools, tap tempo, arp additions and settings migration (real C app)."""
 import re
 import unittest
-from test_midi_engine import scenario
+from test_midi_engine import scenario, CLASSIC
 
 MAJOR={0,2,4,5,7,9,11}
 DORIAN={0,2,3,5,7,9,10}
@@ -20,7 +20,7 @@ def clocks(n,wait=18):
 
 def external(mode=None,extra=()):
     """External clock, COMPOSE page settings applied through the visible knobs."""
-    commands=['wait 800','tap GLO','spin K1 2','spin PRESET -4']
+    commands=['wait 800',*CLASSIC,'tap GLO','spin K1 2','spin PRESET -4']
     if mode is not None:commands+=[f'spin K1 {mode}']
     return commands+list(extra)
 
@@ -89,11 +89,11 @@ class ComposerTests(unittest.TestCase):
         self.assertTrue(all(1<=v<=127 for v in velocities))
 
     def test_edit_undo_and_new_harmony(self):
-        scenario(['wait 800','tap EDIT','expect history 1','tap EDIT','expect history 2',
+        scenario(['wait 800',*CLASSIC,'tap EDIT','expect history 1','tap EDIT','expect history 2',
                   'press SEQ','tap EDIT','release SEQ','expect history 1','expect generator 0',
                   'press EDIT','wait 700','release EDIT','expect progression >0'])
-        first=scenario(['wait 800','tap SEQ','wait 1900','tap SEQ'],midi_log=True)
-        undone=scenario(['wait 800','tap EDIT','press SEQ','tap EDIT','release SEQ',
+        first=scenario(['wait 800',*CLASSIC,'tap SEQ','wait 1900','tap SEQ'],midi_log=True)
+        undone=scenario(['wait 800',*CLASSIC,'tap EDIT','press SEQ','tap EDIT','release SEQ',
                          'tap SEQ','wait 1900','tap SEQ'],midi_log=True)
         self.assertEqual([n for _,n,_ in note_ons(first)],[n for _,n,_ in note_ons(undone)])
 
@@ -177,13 +177,13 @@ class TempoArpAndSettingsTests(unittest.TestCase):
 
     def test_new_settings_persist(self):
         scenario(['wait 800','tap SEL','spin K2 3','spin K3 2','spin K4 1','spin PRESET 1','spin K1 4',
-                  'spin K2 5','spin PRESET 1','spin K3 1','spin K4 5','spin PRESET 1','spin K1 2','spin K2 1',
+                  'spin K2 5','spin PRESET 1','spin K3 1','spin K4 5','spin PRESET 1','spin K1 -2','spin K2 1',
                   'wait 1000','tap SAVE','expect saves 1','reboot','wait 800',
                   'expect voicing 3','expect strum 2','expect key_scale 1','expect gen_mode 4',
                   'expect gen_scale 5','expect swing 1','expect human 10','expect style 2','expect color 1'])
 
     def test_previous_version_settings_migrate_without_changing_the_sound(self):
-        scenario(['wait 800','tap SEL','spin K1 5','spin PRESET 1','spin K1 2','format5','reboot','wait 800',
+        scenario(['wait 800','tap SEL','spin K1 5','spin PRESET 1','spin K1 -2','format5','reboot','wait 800',
                   'expect chords 1','expect chord_type 5','expect gen_mode 2','expect arp_gate 50',
                   'expect custom_n 5','expect voicing 0','expect strum 0','expect swing 0','expect human 0',
                   'key 7 down','expect active 4','key 7 up','expect active 0'])

@@ -163,7 +163,10 @@ tap SEQ
 expect page 2
 expect generator 1
 expect playing 0
-spin K1 2
+expect gen_mode 4
+expect fresh 1
+expect jam 1
+spin K1 -2
 expect gen_mode 2
 wait 2200
 expect gen_running 1

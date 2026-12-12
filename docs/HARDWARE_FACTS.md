@@ -33,3 +33,9 @@ it without checking.
 
 - Host tests cover all 64 pads on MIDI channel 10, held bank buttons, layout changes, panic and rapid pad hits. KOALA LIVE changes the transmitted note range locally and does not control the app screen.
 - The C fixture models a zero connection handle, notification readiness, a reduced ATT budget and link loss with a pending release and an unsent hit. Actual delivery, pairing, latency, Koala playback and recovery on hardware remain **UNKNOWN**.
+
+## 0.9.7 verification scope
+
+- The composer reads the existing free-running counter via fm1_ticks() in upstream/base/bsp/chip/fm1_time.h and panel timing. It does not configure timers. Timing variability on a physical board remains **UNKNOWN**.
+- A 32-bit policy word follows the previous project layout. The loader uses the stored length to identify old saves. No store addresses, OTA, boot or calibration code changed. Only SAVE persists a take.
+- tests/test_fresh.py exercises the actual C application on simulated MIDI I/O. Hardware playback, flash, backup and recovery remain **NOT VERIFIED**.

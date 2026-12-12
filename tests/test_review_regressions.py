@@ -1,7 +1,7 @@
 """Reproduce the MIDI/DAW failures from the 0.7.0 review on the real C app."""
 import re
 import unittest
-from test_midi_engine import scenario
+from test_midi_engine import scenario, CLASSIC
 
 
 def notes(output):
@@ -13,7 +13,7 @@ class ReviewRegressionTests(unittest.TestCase):
         for resume in (['midi USB FB 00 00','midi USB BF 74 7F'],
                        ['midi USB BF 74 7F','midi USB FB 00 00']):
             with self.subTest(resume=resume):
-                scenario(['wait 800','tap GLO','spin K1 2','press SEQ','spin K1 1',
+                scenario(['wait 800','tap GLO','spin K1 2','spin PRESET -2','spin K1 -4','press SEQ','spin K1 -3',
                           'release SEQ','tap SEQ','midi USB FA 00 00']+
                          ['midi USB F8 00 00']*24+
                          ['expect gen_cursor 24','midi USB FC 00 00','expect active 0']+
@@ -33,7 +33,7 @@ class ReviewRegressionTests(unittest.TestCase):
                   'release ENV','expect sounding 0'])
 
     def test_song_position_restores_the_right_bar_and_explicit_start_resets(self):
-        setup=['wait 800','tap GLO','spin K1 2','press SEQ','spin K1 1',
+        setup=['wait 800','tap GLO','spin K1 2','spin PRESET -2','spin K1 -4','press SEQ','spin K1 -3',
                'release SEQ','tap SEQ','midi USB FA 00 00']
         normal=scenario(setup+['midi USB F8 00 00']*96+['out','midi USB F8 00 00','out'])
         sought=scenario(setup+['midi USB FC 00 00','midi USB F2 10 00',
@@ -48,8 +48,8 @@ class ReviewRegressionTests(unittest.TestCase):
         for mode in range(3):
             patterns=[]
             for octave in range(4):
-                patterns.append(notes(scenario(['wait 800']+['tap OCT+']*octave+
-                    ['spin PRESET 2',f'spin K1 {mode}','tap SEQ','wait 2000','tap SEQ','out'])))
+                patterns.append(notes(scenario(['wait 800',*CLASSIC]+['tap OCT+']*octave+
+                    ['spin PRESET 2','spin K1 -4',f'spin K1 {mode}','tap SEQ','wait 2000','tap SEQ','out'])))
             for octave in range(1,4):
                 with self.subTest(mode=mode,octave=octave):
                     self.assertEqual(patterns[octave],[n+12*octave for n in patterns[0]])
@@ -57,7 +57,7 @@ class ReviewRegressionTests(unittest.TestCase):
     def test_extreme_generator_roots_keep_three_distinct_valid_chord_notes(self):
         for root_delta in (-60,55):
             for octave in (-3,3):
-                commands=['wait 800','spin PRESET 2','spin K1 1',f'spin K3 {root_delta}']
+                commands=['wait 800','spin PRESET 2','spin K1 -3',f'spin K3 {root_delta}']
                 commands+=['tap OCT+' if octave>0 else 'tap OCT-']*abs(octave)
                 output=scenario(commands+['tap GLO','spin K1 2','tap SEQ','out',
                     'midi USB F8 00 00','expect active 3','tap SEQ','expect active 0','out'])

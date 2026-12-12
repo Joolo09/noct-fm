@@ -43,6 +43,9 @@ void project_defaults(void)
     proj.bpm10 = 1200;
     proj.rsv[5] = 8; proj.rsv[6] = 60; proj.rsv[7] = 1; proj.rsv[8] = 85;
     proj.gen_seed=978437u;
+    proj.gen_mode=NGMODES-1; /* FULL */
+    proj.gen_policy=GEN_JAM;
+    proj.gen_style=NSTYLES-1; /* GROOVE */
     proj.arp_gate=50;
     proj.custom_n=5;proj.custom[1]=4;proj.custom[2]=7;proj.custom[3]=11;proj.custom[4]=14;   /* MAJ9 until learned */
     proj.clock = CLK_INT_OUT; /* AUTO in the MIDI engine */
@@ -123,6 +126,16 @@ int project_load(void)
             proj.gen_var_lo=proj.gen_var_hi=proj.gen_melody=proj.gen_split=0;
             proj.host_mode=proj.clock_out=proj.knob_ch=0;
             proj.custom_n=5;proj.custom[1]=4;proj.custom[2]=7;proj.custom[3]=11;proj.custom[4]=14;
+        }
+        /* Old projects used the first progression as their factory preset.
+         * Keep custom settings. New sessions start with evolving harmony. */
+        if(n<(int)sizeof proj || proj.gen_policy>(GEN_LOCKED|GEN_JAM))
+        {
+            proj.gen_policy=(!proj.gen_progression && proj.gen_seed==978437u)?GEN_JAM:0;
+            if((proj.gen_policy&GEN_JAM) && !proj.gen_mode && !proj.gen_var_lo && !proj.gen_var_hi){
+                proj.gen_mode=NGMODES-1;
+                if(!proj.gen_style)proj.gen_style=NSTYLES-1;
+            }
         }
         proj.format = PROJ_FORMAT;
         proj.chan = proj.bank = proj.scale = proj.program = 0;

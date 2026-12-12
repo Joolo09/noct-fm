@@ -48,6 +48,8 @@ int app_expect(const char *what,int *got)
     else if(!strcmp(what,"chords"))n=CHORD_ON;
     else if(!strcmp(what,"chord_type"))n=CHORD_TYPE;
     else if(!strcmp(what,"generator"))n=generator.enabled;
+    else if(!strcmp(what,"fresh"))n=GEN_FRESH;
+    else if(!strcmp(what,"jam"))n=!!GEN_IS_JAM;
     else if(!strcmp(what,"gen_running"))n=generator.running;
     else if(!strcmp(what,"gen_mode"))n=proj.gen_mode;
     else if(!strcmp(what,"gen_pending"))n=!!generator.pending;
@@ -117,6 +119,12 @@ int app_host_cmd(const char *cmd,const char *a,const char *b,const char *c,const
     if(!strcmp(cmd,"simclock")){
         simulated_clock=(uint8_t)!!atoi(a);simulated_phase=0;return 1;
     }
+    if(!strcmp(cmd,"take")){
+        const composition_t *p=&generator.plan[generator.active];
+        printf("@TAKE %u %u %u ",proj.gen_seed,p->character,p->form);
+        for(int i=0;i<8;i++)printf("%u",p->degree[i]);
+        printf("\n");return 1;
+    }
     if(!strcmp(cmd,"snapshot")){
         printf("@STATE {\"ms\":%u,\"page\":%u,\"playing\":%u,\"generator\":%u,\"running\":%u,\"mode\":%u,\"arp\":%u,\"chords\":%u,\"knob_map\":%u,\"bpm\":%u,\"clock\":%u,\"pending\":%u,\"notes\":[",
             now_ms,ui.page,ui.playing,generator.enabled,generator.running,proj.gen_mode,
@@ -130,9 +138,14 @@ int app_host_cmd(const char *cmd,const char *a,const char *b,const char *c,const
         for(int i=0;i<128;i++)if(ui_sounding(i)){printf("%s%d",comma?",":"",i);comma=1;}
         printf("]}\n");return 1;
     }
+    if(!strcmp(cmd,"format096")){
+        proj.gen_seed=978437u;proj.gen_mode=proj.gen_style=0;
+        plat_store_save(OBJ_PROJ,&proj,sizeof proj-sizeof proj.gen_policy);
+        return 1;
+    }
     if(!strcmp(cmd,"format5")){
         /* A 0.7 save: format 5 with the 0.8 fields absent (zero). */
-        proj.format=5;proj.gen_swing=proj.gen_style=proj.gen_color=proj.chord_voicing=proj.chord_strum=proj.key_scale=0;
+        proj.gen_policy=0;proj.format=5;proj.gen_swing=proj.gen_style=proj.gen_color=proj.chord_voicing=proj.chord_strum=proj.key_scale=0;
         proj.arp_gate=0;proj.custom_n=0;memset(proj.custom,0,sizeof proj.custom);proj.human=0;
         project_save();return 1;
     }
@@ -146,5 +159,5 @@ int app_host_cmd(const char *cmd,const char *a,const char *b,const char *c,const
     }
     return 0;
 }
-void app_host_reboot(void){simulated_clock=0;simulated_phase=0;midi_engine_init();}
+void app_host_reboot(void){simulated_clock=0;simulated_phase=0;}
 void app_speak_dump(void){ann_say("NOCT MIDI. Channel one. Chromatic. Four fixed controllers.",0,ANN_NOW);}

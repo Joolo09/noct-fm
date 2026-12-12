@@ -40,7 +40,7 @@ enum { ARP_UP, ARP_DOWN, ARP_UPDOWN, ARP_RANDOM, ARP_PLAYED, ARP_CONVERGE, ARP_P
 #define NCOLORS 5                        /* triads, sevenths, add9, sus2, mixed */
 #define NMELODY 14                       /* melody characters, AUTO first */
 #define NVARS 1000                       /* ALGORITHM: phrase variations #000-999 */
-#define NSTYLES 4                        /* chord rhythm styles */
+#define NSTYLES 5                        /* chord rhythm styles */
 #define NVOICINGS 6
 #define NSTRUMS 8
 #define NSWING 4
@@ -100,7 +100,12 @@ typedef struct {
     uint8_t knob_ch;                     /* 0.9.3: channel of the DAW-page knobs and MASTER: 0 = 16, 1 = 1 */
     uint8_t koala_keys;                 /* 0 white keys are pads, 1 normal keyboard */
     uint8_t koala_send;                 /* separate master switch for the sampler */
+    /* Appended after the previous struct's alignment padding. Zero in old saves. */
+    uint32_t gen_policy;
 } project_t;
+enum { GEN_LOCKED=1u, GEN_JAM=2u };
+#define GEN_FRESH (!(proj.gen_policy & GEN_LOCKED))
+#define GEN_IS_JAM (proj.gen_policy & GEN_JAM)
 enum { HOST_DAW, HOST_APPS, HOST_KOALA };
 #define KOALA (proj.host_mode==HOST_KOALA)
 #define CLOCK_SEND (KOALA?proj.koala_send:proj.clock_out)

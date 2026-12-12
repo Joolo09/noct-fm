@@ -6,7 +6,7 @@ from test_midi_engine import scenario
 class WorkflowTests(unittest.TestCase):
     def test_visible_generator_knobs_edit_without_hold_or_cc(self):
         output=scenario(['wait 800','tap SEQ','expect page 2','out',
-            'spin K1 1','expect gen_mode 1','spin K2 1','expect gen_scale 1',
+            'spin K1 -3','expect gen_mode 1','spin K2 1','expect gen_scale 1',
             'spin K3 2','expect root_note 62','spin K4 1','wait 2200',
             'tap SEQ','expect active 0','out'])
         self.assertNotRegex(output,r'out BF 1[4-7] ')
@@ -31,7 +31,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_long_seq_hold_does_not_toggle_when_released(self):
         scenario(['wait 800','press SEQ','wait 700','release SEQ',
-                  'expect generator 0','expect page 2','spin K1 1','expect gen_mode 1',
+                  'expect generator 0','expect page 2','spin K1 -3','expect gen_mode 1',
                   'tap SEQ','expect generator 1','press SEQ','wait 700','release SEQ',
                   'expect generator 1','tap SEQ','expect active 0'])
 

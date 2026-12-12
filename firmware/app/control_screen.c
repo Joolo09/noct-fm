@@ -136,7 +136,15 @@ static void knob_text(int page,int knob,char *label,char *value,int *level)
         if(knob==0){put_s(value,GEN_MODE_NAME[proj.gen_mode]);*level=knob_level(proj.gen_mode,0,NGMODES-1);}
         if(knob==1){put_s(value,SCALE_NAME[GEN_SCALE]);*level=knob_level(GEN_SCALE,0,NGSCALES-1);}
         if(knob==2){note_text(value,music_midi_pitch(GEN_ROOT+12*proj.octave));*level=knob_level(GEN_ROOT,24,96);}
-        if(knob==3){if(proj.gen_progression>=NPROGS)put_s(value,"AUTO");else harmony_text(value,GEN_SCALE,proj.gen_progression);*level=knob_level(proj.gen_progression,0,NPROGS);}
+        if(knob==3){
+            if(GEN_IS_JAM)put_s(value,"JAM");
+            else if(proj.gen_progression>=NPROGS)put_s(value,"AUTO");
+            else{
+                harmony_text(value,GEN_SCALE,PROGRESSIONS[SCALE_MINOR[GEN_SCALE]][proj.gen_progression]);
+                if(text_w(&FONT_XS,value)>78)put_u(put_s(value,"PROG "),proj.gen_progression+1u);
+            }
+            *level=knob_level(GEN_IS_JAM?0:proj.gen_progression+1,0,NPROGS+1);
+        }
     }else if(page==PAGE_FEEL){
         static const char *const names[4]={"NOTES/BAR","LENGTH","SWING","HUMAN"};put_s(label,names[knob]);
         if(knob==0){put_u(value,GEN_DENSITY);*level=knob_level(GEN_DENSITY,0,16);}

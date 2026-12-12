@@ -52,12 +52,21 @@ static void play(uint32_t st,uint32_t a,uint32_t b){ctl_send(pkt3(st|proj.chan,a
 static void noct_control(uint32_t a,uint32_t b){ctl_send(pkt3(0xBFu,a,b),TO_USB|TO_BLE);}
 /* The DAW-page knobs and MASTER: channel 16 for the DAW scripts, or channel 1 for apps that listen on one channel. */
 static void knob_control(uint32_t a,uint32_t b){ctl_send(pkt3((KOALA || proj.knob_ch)?0xB0u:0xBFu,a,b),TO_USB|TO_BLE);}
+/* Start from the UI thread only. Transport callbacks, clock and note
+ * interrupts must never compose a phrase under the interrupt lock. */
+static int prepare_take(void)
+{
+    if(PADS || generator.running || !generator_start_take())return 0;
+    ui.dirty=1;
+    return 1;
+}
 /* PLAY: DAW mode asks the script (CC110/111 on channel 16); APPS mode sends MIDI Start / Stop, which apps such as
  * Koala Sampler follow, and starts the local transport from the top. */
 static void transport_out(int on)
 {
+    int fresh=on && generator.enabled && prepare_take();
     if(proj.host_mode){realtime_send(on?0xFAu:0xFCu);engine_transport(on,on);}
-    else{engine_play(on);noct_control(on?110:111,127);}
+    else{engine_transport(on,fresh);noct_control(on?110:111,127);}
 }
 static void say(const char *a,const char *b)
 {
@@ -213,6 +222,7 @@ static void midi_in(void)
         if(port==PORT_TRS)ctl_send(pkt&~0xF0u,TO_USB|TO_BLE);
         /* No USB/BLE feedback echo and no synth queue in this MIDI-only app. */
         if(st>=0xF8u){
+            if(st==0xFAu && generator.enabled)prepare_take();
             engine_midi_clock(st);
             if(st==0xFAu || st==0xFBu)ui.playing=1;
             if(st==0xFCu){ui.playing=0;heard_clear();if(ui.sustain)sustain_set(0);}
@@ -341,10 +351,21 @@ static void button_down(int b)
         ui.page=PAGE_CHORD;
         break;
     case B_ARP:ui.arp_used=0;ui.arp_t=plat_ms();ui.page=PAGE_ARP;break;
-    case B_SEQ:ui.seq_used=0;ui.seq_t=plat_ms();ui.page=PAGE_GEN;break;
+    case B_SEQ:
+        ui.seq_used=(uint8_t)!!(ui.btn>>B_FX&1u);
+        ui.seq_t=plat_ms();ui.page=PAGE_GEN;break;
     case B_GLO:ui.glo_used=0;ui.glo_tap=(uint8_t)(ui.page==PAGE_SYNC);ui.glo_t=plat_ms();break;
     case B_EDIT:ui.edit_t=plat_ms();break;
-    case B_FX:ui.fx_used=0;break;
+    case B_FX:
+        ui.fx_used=0;
+        if(!PADS && (ui.btn>>B_SEQ&1u)){
+            ui.seq_used=ui.fx_used=ui.dirty=1;
+            ui.page=PAGE_GEN;
+            proj.gen_policy^=GEN_LOCKED;
+            generator.prepared=0;
+            say("COMPOSE",GEN_FRESH?"FRESH ON START":"LOCKED");
+        }
+        break;
     case B_SAVE:ui.save_t=plat_ms();ui.save_done=0;break;
     case B_HOME:ui.home_t=plat_ms();break;
     case B_PLAY:
@@ -400,14 +421,15 @@ static void button_up(int b)
         say(KNOB_MAP?"MIDI MAP":"DAW MIXER","HOLD HOME TO SWITCH");break;
     case B_SEQ:
         if(!ui.seq_used && plat_ms()-ui.seq_t<350u){
+            prepare_take();
             generator_toggle();ui.page=PAGE_GEN;
-            say("GENERATOR",generator.enabled?"ON":"OFF");
+            say("GENERATOR",generator.enabled?(GEN_FRESH?"FRESH":"LOCKED"):"OFF");
         }break;
     case B_EDIT:
         ui.dirty=1;ui.page=PAGE_GEN;
         if(ui.btn>>B_SEQ&1u){ui.seq_used=1;say("PHRASE",generator_undo()?"UNDO":"NO HISTORY");}
         else if(plat_ms()-ui.edit_t>=600u){generator_new_seed(1);say("NEW HARMONY",harmony_now());}
-        else{generator_new_seed(0);say("NEW MELODY",generator.running?"NEXT BAR":"READY");}
+        else{generator_new_seed(0);say("NEW TAKE",generator.running?"NEXT BAR":"READY");}
         break;
     case B_GLO:
         if(ui.glo_used)break;
@@ -431,7 +453,11 @@ static void page_knob(int page,int i,int delta)
         if(i==0)proj.gen_mode=(uint8_t)clamp(proj.gen_mode+delta,0,NGMODES-1);
         if(i==1){GEN_SCALE=(uint8_t)clamp(GEN_SCALE+delta,0,NGSCALES-1);revoice_keys=1;}
         if(i==2){GEN_ROOT=(uint8_t)clamp(GEN_ROOT+delta,24,96);revoice_keys=1;}
-        if(i==3)proj.gen_progression=(uint8_t)clamp(proj.gen_progression+delta,0,NPROGS);   /* NPROGS: AUTO */
+        if(i==3){
+            int slot=clamp((GEN_IS_JAM?-1:(int)proj.gen_progression)+delta,-1,NPROGS);
+            proj.gen_policy=(proj.gen_policy&GEN_LOCKED)|(slot<0?GEN_JAM:0);
+            proj.gen_progression=(uint8_t)(slot<0?0:slot);
+        }
         compose=1;
     }else if(page==PAGE_FEEL){
         if(i==0)GEN_DENSITY=(uint8_t)clamp(GEN_DENSITY+delta,0,16);

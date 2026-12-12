@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { verifyPackage } from './verify.js?v=6';
-import { t } from './i18n.js?v=4';
+import { verifyPackage } from './verify.js?v=7';
+import { t } from './i18n.js?v=5';
 
 let manifestRequest = 0;
 
