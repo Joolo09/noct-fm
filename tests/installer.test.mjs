@@ -37,9 +37,11 @@ assert.deepEqual(unpack7(pack7(bytes)),bytes);
 const manifest=JSON.parse(readFileSync(new URL('../site/firmware.json',import.meta.url),'utf8'));
 assert.equal(manifest.schema,1);assert.deepEqual(manifest.builds,[]);
 const html=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
-assert.match(html,/id="install" disabled/);
+const ids=Array.from(html.matchAll(/\bid="([^"]+)"/g),m=>m[1]);
+assert.equal(new Set(ids).size,ids.length,'Page IDs must be unique');
+assert.match(html,/id="install-device" disabled/);
 assert.match(html,/id="ack" type="checkbox"/);
-assert.match(html,/installer\.js\?v=6/);
+assert.match(html,/installer\.js\?v=7/);
 assert.match(html,/id="read-log" class="secondary" disabled/);
 
 // Read-only Bluetooth diagnostics: log frames and the newest disconnect reason.
@@ -170,7 +172,7 @@ assert.equal(downloads.length,1);
 assert.equal(downloads[0].name,'noct-0.7.0.fwsc');
 assert.deepEqual(new Uint8Array(await downloads[0].bytes),oldBuild.raw);
 assert.equal(elements.get('package').textContent,prior);
-assert.equal(elements.get('install').disabled,true);
+assert.equal(elements.get('install-device').disabled,true);
 current.raw[100]^=1;
 await getFile.listeners.get('click')();
 assert.equal(downloads.length,1);

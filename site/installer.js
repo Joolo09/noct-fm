@@ -31,7 +31,7 @@ function refresh() {
   $('load').disabled = !meta || writing || loading;
   $('file').disabled = !meta || writing || loading;
   $('ack').disabled = writing;
-  $('install').disabled = !supported || !connected || !image || !$('ack').checked || writing || loading;
+  $('install-device').disabled = !supported || !connected || !image || !$('ack').checked || writing || loading;
   $('read-log').disabled = !supported || !midi || writing || loading;
 }
 function error(e) { $('error').textContent = e.message || String(e); log($('error').textContent); }
@@ -157,8 +157,8 @@ function step(k,n){
   if(k==='write')status('st.writing',Math.min(95,20+75*n/Math.ceil(image.length/512)));
   if(k==='reboot')status('st.reboot',97);
 }
-$('install').addEventListener('click',async()=>{
-  if($('install').disabled)return;
+$('install-device').addEventListener('click',async()=>{
+  if($('install-device').disabled)return;
   writing=true;$('error').textContent='';refresh();
   // Once rebooted into the loader its port ID changes. The library follows the
   // same FM-1 name; require exactly one FM-1 connected before starting.
