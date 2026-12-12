@@ -466,6 +466,45 @@ static void ble_midi_tap(uint32_t pkt)            /* main loop (locked) or the t
     } else ble_defer(pkt);
 }
 static int ms_before(uint16_t a, uint16_t b) { return ((uint32_t)(b - a) & 0x1FFFu) < 4096u && a != b; }
+/* Only remember notes accepted by the stack. On a lost connection
+ * discard unsent attacks and release any potentially held notes on
+ * resubscription, before a fresh Note On. Never replay a sample. */
+static uint32_t ble_held[16][4], ble_pedals[16];
+static void ble_sent(uint32_t pkt)
+{
+    unsigned st=(pkt>>8)&255u, ch=st&15u, n=(pkt>>16)&127u, v=pkt>>24;
+    uint32_t bit=1u<<(n%32u);
+    switch (st&240u) {
+    case 0x80: case 0x90:
+        if ((st&240u)==0x90u && v) ble_held[ch][n/32u]|=bit;
+        else ble_held[ch][n/32u]&=~bit;
+        break;
+    case 0xB0:
+        if (n==120 || n==123) memset(ble_held[ch],0,sizeof ble_held[ch]);
+        if (n==121) ble_pedals[ch]=0;
+        for (unsigned i=0;i<3;i++) if (bo_cc[i]==n) {
+            if (v>=64) ble_pedals[ch]|=1u<<i;
+            else ble_pedals[ch]&=~(1u<<i);
+        }
+        break;
+    }
+}
+static void ble_link_lost(void)
+{
+    /* The tick cannot enqueue after ble_conn goes low. */
+    ble_conn=0;
+    bo_r=bo_w;bc_r=bc_w;bi_r=bi_w;
+    bo_channels=0;
+    for (unsigned ch=0;ch<16;ch++) {
+        uint32_t pending=ble_pedals[ch];
+        bo_pending[ch][4]=pending;
+        for (unsigned i=0;i<4;i++) {
+            bo_pending[ch][i]=ble_held[ch][i];
+            pending|=ble_held[ch][i];
+        }
+        if (pending) bo_channels|=1u<<ch;
+    }
+}
 static void ble_midi_drain(void)                  /* main loop: what waits, as many notifications as the stack takes */
 {
     int round;
@@ -501,8 +540,10 @@ static void ble_midi_drain(void)                  /* main loop: what waits, as m
         for (k = 0; k < sent; k++) {
             if (is_clk[k])
                 bc_r++;
-            else
+            else {
+                ble_sent(pkts[k]);
                 bo_r++;
+            }
         }
         RING_PUBLISH();
         ble_tx_count += sent;
@@ -565,15 +606,10 @@ static void ble_poll(void)
         return;
     shim_timers();
     shim_run();
-    ble_conn = (uint8_t)(!ble_off && ble_state == BLE_READY && ble_midi_connected());
-    if (!ble_conn) {
-        bo_r = bo_w;                              /* a central gone: nothing stale for the next one */
-        bc_r = bc_w;
-        if (bo_channels) {
-            memset((void *)bo_pending, 0, sizeof bo_pending);
-            bo_channels=0;
-        }
+    if (ble_off || ble_state != BLE_READY || !ble_midi_connected()) {
+        if (ble_conn) ble_link_lost();
     } else {
+        ble_conn=1;
         ble_refill();
         ble_midi_drain();
     }
@@ -612,7 +648,7 @@ int plat_ble_linked(void) { return !ble_off && ble_state == BLE_READY && ble_mid
 void plat_ble_enable(int on)
 {
     ble_off = (uint8_t)!on;
-    if (!on) ble_conn = 0;
+    if (!on) ble_link_lost();
     if (on && ble_state == BLE_OFF)
         ble_start();                              /* (off at power-on, or after a crash) */
     else if (ble_state == BLE_READY)

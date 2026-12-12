@@ -160,7 +160,7 @@ static void knob_text(int page,int knob,char *label,char *value,int *level)
         if(knob==0){put_s(value,ble_text());*level=proj.ble_off||!FM1B_BLE?0:127;}
         if(knob==1){put_s(value,KOALA?"KOALA":proj.host_mode?"APPS":"DAW");*level=knob_level(proj.host_mode,0,2);}
         if(knob==2){put_s(value,CLOCK_SEND?"SEND":"OFF");*level=CLOCK_SEND?127:0;}
-        if(knob==3 && KOALA){put_s(label,"LAYOUT");put_s(value,PADS?"PADS":"KEYS");*level=PADS?0:127;}
+        if(knob==3 && KOALA){put_s(label,"LAYOUT");put_s(value,PADS?"LIVE 10":"KEYS 1");*level=PADS?0:127;}
         else if(knob==3){put_s(value,proj.knob_ch?"CH 1":"CH 16");*level=proj.knob_ch?127:0;}
     }else{
         static const char *const names[4]={"CLOCK","BPM","VELOCITY","GEN OUT"};put_s(label,names[knob]);

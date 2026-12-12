@@ -14,12 +14,15 @@ static const char *const PAGE_NAME[PAGE_COUNT]={"DAW","CHORDS","COMPOSE","RHYTHM
 static const char *const ARP_NAME[NARP]={"UP","DOWN","UP-DOWN","RANDOM","PLAYED","CONVERGE","PEDAL"};
 static const char *const RATE_NAME[NRATE]={"1/4","1/8","1/8T","1/16","1/16T","1/32"};
 static const uint8_t WHITE_K[16]=PLAT_WHITE_KEYS;
+static const uint8_t BANK_BUTTON[4]={B_SEL,B_ARP,B_SEQ,B_EDIT};
+static const uint16_t BANK_COLOR[4]={K_MINT,RGB(194,164,255),K_HOT,RGB(255,154,199)};
 static struct {
     uint32_t btn,keys,down,heard[4],sig[4],frame,touch_until,msg_until,save_t;
     uint8_t key_note[NKEYS][MAX_VOICING],key_count[NKEYS],key_vel[NKEYS],key_arp[NKEYS];
     uint8_t playing,sustain,dirty,arp_used,fx_used,save_done,seq_used,glo_used,fx_on,page;
     uint8_t tempo_hi,tempo_pending,tempo_port,pad_bank;
-    uint32_t tempo_at,learn_held,pad_at[16];
+    uint32_t tempo_at,learn_held,pad_at[16],pad_buttons;
+    uint8_t last_pad;
     int8_t touched;
     int32_t master_raw;
     int16_t master_sent;
@@ -99,17 +102,17 @@ static void key_down(int k,uint32_t vel)
 {
     int n=53+k+12*proj.octave,i;
     if(k<0||k>=NKEYS||n<0||n>127)return;
-    if(!ui.revoicing && (plat_buttons()>>B_SEQ&1u)){GEN_ROOT=(uint8_t)clamp(53+k,0,115);ui.seq_used=1;ui.dirty=1;generator_regenerate();return;}
+    if(!PADS && !ui.revoicing && !(ui.pad_buttons>>B_SEQ&1u) && (plat_buttons()>>B_SEQ&1u)){GEN_ROOT=(uint8_t)clamp(53+k,0,115);ui.seq_used=1;ui.dirty=1;generator_regenerate();return;}
     key_up(k);
     uint32_t f=plat_lock();
-    if(!ui.revoicing && (plat_buttons()>>B_SEL&1u)){learn_key(k,n,vel);plat_unlock(f);return;}
+    if(!PADS && !ui.revoicing && !(ui.pad_buttons>>B_SEL&1u) && (plat_buttons()>>B_SEL&1u)){learn_key(k,n,vel);plat_unlock(f);return;}
     ui.down|=1u<<k;ui.key_vel[k]=(uint8_t)vel;
     if(PADS){
         /* Store the actual note per key. A bank change cannot redirect Note Off. */
         for(i=0;i<16 && WHITE_K[i]!=k;i++);
         if(i==16){ui.down&=~(1u<<k);plat_unlock(f);return;}
         n=36+16*ui.pad_bank+i;
-        ui.pad_at[i]=plat_ms();
+        ui.pad_at[i]=plat_ms();ui.last_pad=(uint8_t)(i+1);
         ui.key_note[k][0]=(uint8_t)n;ui.key_count[k]=1;
         ui.key_arp[k]=ui.key_pending[k]=0;
         bus_on(n,vel);plat_unlock(f);return;
@@ -147,7 +150,7 @@ static void sustain_set(int on)
 static void panic(void)
 {
     all_keys_up();engine_panic();sustain_set(0);heard_clear();play(0xB0u,120,0);play(0xB0u,123,0);
-    if(proj.gen_split)for(uint32_t ch=1;ch<=2u;ch++){ctl_send(pkt3(0xB0u|ch,120,0),TO_USB|TO_BLE);ctl_send(pkt3(0xB0u|ch,123,0),TO_USB|TO_BLE);}
+    if(!PADS && proj.gen_split)for(uint32_t ch=1;ch<=2u;ch++){ctl_send(pkt3(0xB0u|ch,120,0),TO_USB|TO_BLE);ctl_send(pkt3(0xB0u|ch,123,0),TO_USB|TO_BLE);}
     ui.sustain=0;put_s(ui.last,"ALL NOTES OFF");
 }
 static void revoice(int octave_delta,int arp_toggle)
@@ -206,6 +209,7 @@ static void midi_in(void)
         /* Filter clock before TRS thru too, or the phone hears two masters. */
         if((st==0xF2u || st==0xF8u || st==0xFAu || st==0xFBu || st==0xFCu)
            && !clock_accept(port,st))continue;
+        if(PADS && port==PORT_TRS && st<0xF0u)continue;
         if(port==PORT_TRS)ctl_send(pkt&~0xF0u,TO_USB|TO_BLE);
         /* No USB/BLE feedback echo and no synth queue in this MIDI-only app. */
         if(st>=0xF8u){
@@ -237,7 +241,7 @@ static void midi_in(void)
             if(n==117u)noct_recording=(uint8_t)!!v;
             continue;
         }
-        if((st&15u)!=proj.chan)continue;
+        if((st&15u)!=(PADS?9u:proj.chan))continue;
         uint32_t bit=1u<<(n&31u);
         if((st&0xF0u)==0x90u && v){
             ui.heard[n>>5]|=bit;ui.heard_sustained[n>>5]&=~bit;
@@ -306,15 +310,27 @@ static void pad_layout(int keys)
 {
     if(!KOALA || proj.koala_keys==keys)return;
     uint32_t f=plat_lock();
-    all_keys_up();arp_clear();if(ui.sustain)sustain_set(0);
+    all_keys_up();engine_panic();generator.enabled=0;heard_clear();
+    if(ui.sustain)sustain_set(0);
+    memset(ui.pad_at,0,sizeof ui.pad_at);ui.last_pad=0;
     proj.koala_keys=(uint8_t)keys;ui.dirty=1;plat_unlock(f);
+}
+static void live_bank(int bank)
+{
+    ui.pad_bank=(uint8_t)clamp(bank,0,3);
+    memset(ui.pad_at,0,sizeof ui.pad_at);ui.last_pad=0;
+    ui.page=PAGE_DAW;ui.msg_until=0;
 }
 static void button_down(int b)
 {
-    if(PADS && (b==B_SEL || b==B_ARP))pad_layout(1);
-    if(PADS && (b==B_OCTDN || b==B_OCTUP)){
-        ui.pad_bank=(uint8_t)clamp((int)ui.pad_bank+(b==B_OCTUP?1:-1),0,3);
-        memset(ui.pad_at,0,sizeof ui.pad_at);ui.msg_until=0;return;
+    if(PADS){
+        /* Own both edges, including when a layout change occurs mid-press. */
+        for(int i=0;i<4;i++)if(b==BANK_BUTTON[i]){
+            ui.pad_buttons|=1u<<b;live_bank(i);return;
+        }
+        if(b==B_OCTDN || b==B_OCTUP){
+            live_bank((int)ui.pad_bank+(b==B_OCTUP?1:-1));return;
+        }
     }
     switch(b){
     case B_SEL:
@@ -343,7 +359,7 @@ static void button_down(int b)
         else{noct_recording=!noct_recording;noct_control(112,127);}
         break;
     case B_ENV:
-        if(ui.btn>>B_ARP&1u){ui.arp_used=1;proj.arp_latch=!proj.arp_latch;arp_latch_changed();ui.dirty=1;say("ARP HOLD",proj.arp_latch?"ON":"OFF");}
+        if(!PADS && (ui.btn>>B_ARP&1u)){ui.arp_used=1;proj.arp_latch=!proj.arp_latch;arp_latch_changed();ui.dirty=1;say("ARP HOLD",proj.arp_latch?"ON":"OFF");}
         else if(ui.btn>>B_GLO&1u){ui.glo_used=1;proj.touch=!proj.touch;touch_apply();ui.dirty=1;{char v[12];put_u(put_s(v,"FIXED "),proj.vel);say("VELOCITY",proj.touch?"SENSED":v);}}
         else sustain_set(1);
         break;
@@ -355,6 +371,8 @@ static void button_down(int b)
 }
 static void button_up(int b)
 {
+    if(ui.pad_buttons>>b&1u){ui.pad_buttons&=~(1u<<b);return;}
+    if(PADS && (b==B_SEL || b==B_ARP || b==B_SEQ || b==B_EDIT))return;
     switch(b){
     case B_ARP:if(!ui.arp_used && plat_ms()-ui.arp_t<350u){revoice(0,1);say("ARPEGGIATOR",proj.arp_on?"ON":"OFF");}break;
     case B_FX:if(!ui.fx_used && KOALA){knob_control(29,127);knob_control(29,0);break;}
@@ -404,7 +422,7 @@ static void page_knob(int page,int i,int delta)
 {
     int compose=0,voice=0,revoice_keys=0;uint32_t f=plat_lock();
     if(page==PAGE_CHORD){
-        if(PADS)pad_layout(1);
+        if(PADS){plat_unlock(f);return;}
         if(i==0){CHORD_TYPE=(uint8_t)clamp(CHORD_TYPE+delta,0,NCHORDS-1);voice=1;}
         if(i==1){proj.chord_voicing=(uint8_t)clamp(proj.chord_voicing+delta,0,NVOICINGS-1);revoice_keys=1;}
         if(i==2)proj.chord_strum=(uint8_t)clamp(proj.chord_strum+delta,0,NSTRUMS-1);
@@ -466,7 +484,7 @@ static void page_knob(int page,int i,int delta)
                 generator.enabled=0;engine_transport(0,0);
                 proj.host_mode=(uint8_t)next;
                 clock_reset_source();arp_engine.daw_tempo_valid=ui.tempo_pending=0;
-                ui.pad_bank=0;proj.koala_keys=0;memset(ui.pad_at,0,sizeof ui.pad_at);
+                ui.pad_bank=ui.last_pad=0;proj.koala_keys=0;memset(ui.pad_at,0,sizeof ui.pad_at);
                 if(!next)noct_control(119,2);
             }
         }
@@ -515,7 +533,8 @@ static void input(void)
         ui.touched=(int8_t)i;ui.touch_until=plat_ms()+600u;
     }
     if((e=turns[EN_SELECT])!=0)local_tempo(e*10);
-    if((e=turns[EN_ALGO])!=0){
+    if(PADS && turns[EN_ALGO])live_bank(ui.pad_bank+turns[EN_ALGO]);
+    else if((e=turns[EN_ALGO])!=0){
         /* ALGORITHM: browse phrase variations #000-999 from any page (the knobs keep their own jobs). */
         char number[24],*q=number;
         generator_vary(e);ui.dirty=1;
@@ -524,7 +543,14 @@ static void input(void)
          q=put_s(q,MELODY_NAME[np->character%NMELODY]);q=put_s(q," ");put_s(q,FORM_NAME[np->form%NFORMS]);}
         say("PHRASE",number);
     }
-    if((e=turns[EN_PRESET])!=0){ui.page=(uint8_t)clamp(ui.page+e,0,PAGE_COUNT-1);ui.msg_until=0;}
+    if((e=turns[EN_PRESET])!=0){
+        if(PADS){
+            int index=ui.page==PAGE_LINK?2:ui.page==PAGE_SYNC?1:0;
+            index=clamp(index+e,0,2);
+            ui.page=index==2?PAGE_LINK:index==1?PAGE_SYNC:PAGE_DAW;
+        }else ui.page=(uint8_t)clamp(ui.page+e,0,PAGE_COUNT-1);
+        ui.msg_until=0;
+    }
     ui.master_raw+=((int32_t)plat_master()-ui.master_raw)/4;
     i=clamp(ui.master_raw*127/4000,0,127);
     if(i!=ui.master_sent && (i-ui.master_sent>1||ui.master_sent-i>1||i==0||i==127)){

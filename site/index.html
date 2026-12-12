@@ -26,7 +26,7 @@
   <main>
     <section class="hero">
       <div>
-        <p class="tag">M-VAVE FM-1 · v0.9.5 · USB + BLUETOOTH MIDI</p>
+        <p class="tag">M-VAVE FM-1 · v0.9.6 · USB + BLUETOOTH MIDI</p>
         <h1 data-i18n="hero.title">MIDI controller for FL&nbsp;Studio, Ableton&nbsp;Live and mobile apps</h1>
         <p class="lead" data-i18n="hero.lead">This firmware turns the FM-1 into a DAW controller: keys, chords, a melody generator, an arpeggiator, mixer knobs and transport. The built-in synth is off — your DAW makes the sound.</p>
         <div class="cta">
@@ -124,12 +124,12 @@
         <div class="card"><h3>Ableton Live 11/12</h3><ol data-i18n="daw.live"><li>Copy the <code>Ableton Live/NOCT</code> folder to <code>Remote Scripts/</code> in your User Library.</li><li>Restart Live. Control Surface → <b>NOCT</b>, Input/Output → NOCT FM-1.</li><li>Turn on Track for the input and Sync for the output.</li><li>Select a MIDI track with an instrument.</li></ol></div>
       </div>
       <div class="card split"><h3 data-i18n="daw.splitt">Three instruments from the generator</h3><p data-i18n="daw.split">On SYNC set K4 to SPLIT: melody goes on channel 1, chords on 2, bass on 3. In FL Studio give three channels MIDI input channels 1, 2 and 3 (Channel settings → MIDI). In Live create three MIDI tracks with input NOCT FM-1 and channels Ch. 1, Ch. 2 and Ch. 3. The keyboard always plays on channel 1.</p></div>
-      <div class="card split"><h3 data-i18n="daw.appst">Android, Koala Sampler and other apps</h3><p data-i18n="daw.apps"><b>GLO → PRESET +1 → LINK.</b> Enable Bluetooth with K1, choose KOALA with K2 and tap HOME. In Koala open Settings → MIDI → Bluetooth MIDI → Connect → FM-1. Accept permission and pairing prompts. Use channel 1, turn MIDI mapping off and set MIDI Note Offset to 36. Load pad A1 and play the first white key. OCT changes banks A–D. Hold HOME for keyboard mode. For optional sync choose LINK K3 SEND and Koala MIDI Clock RECEIVE with Ableton Link and Android OpenSL off.</p></div>
+      <div class="card split"><h3 data-i18n="daw.appst">Android, Koala Sampler and other apps</h3><p data-i18n="daw.apps"><b>GLO → PRESET +1 → LINK.</b> K1 Bluetooth ON, K2 KOALA, K4 LIVE 10. Tap HOME. In Koala open Settings → MIDI → Bluetooth MIDI → Connect → FM-1. Wait for BLE MIDI READY.<br><b>SAMPLE</b> · Exit keyboard mode. Turn Use MIDI mapping off. Set MIDI Channel 10, Keyboard Mode MIDI Channel 1 and MIDI Note Offset 36. Disable Same pad mapping for all banks if shown. Put different sounds on A1 and A2 and play the first two white keys. SEL / ARP / SEQ / EDIT select banks A–D. Hold HOME for KEYS. For sync use LINK K3 SEND and MIDI Clock RECEIVE with Ableton Link and Android OpenSL off.</p></div>
       <div class="cta"><a class="btn" href="./downloads/NOCT-DAW-scripts.zip" download data-i18n="daw.scripts">Download scripts</a><a class="btn ghost" href="https://github.com/Joolo09/noct-fm#readme" data-i18n="daw.docs">Full documentation</a></div>
     </section>
   </main>
 
-  <footer><span>NOCT FM 0.9.5</span><span data-i18n="footer">Built on CTL-1, fm1-base and felucca-bsp · <a href="./LICENSE">MPL-2.0</a> · not affiliated with M-VAVE, Image-Line or Ableton</span></footer>
-  <script type="module" src="./installer.js?v=7"></script>
+  <footer><span>NOCT FM 0.9.6</span><span data-i18n="footer">Built on CTL-1, fm1-base and felucca-bsp · <a href="./LICENSE">MPL-2.0</a> · not affiliated with M-VAVE, Image-Line or Ableton</span></footer>
+  <script type="module" src="./installer.js?v=8"></script>
 </body>
 </html>

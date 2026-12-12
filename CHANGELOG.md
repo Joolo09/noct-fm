@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.6
+
+- KOALA LIVE sends sample notes 36–99, controls and panic on channel 10. Set Koala MIDI Channel to 10 and Keyboard Mode MIDI Channel to 1. KEYS stays on channel 1.
+- SEL, ARP, SEQ and EDIT select banks A–D in LIVE. The pad grid shows the last note and bank. Hold HOME or use LINK K4 to return to melodic controls.
+- BLE MIDI uses current transmit capacity and waits for notifications. Reconnecting discards queued attacks and restores releases for held notes and pedals before new hits.
+- Tested with simulated panels and BLE transport. Physical playback and reconnection still need verification.
+
 ## 0.9.5
 
 - KOALA mode on LINK, 16 illuminated white keys across four banks, a live pad grid, independent clock send and a keyboard layout.

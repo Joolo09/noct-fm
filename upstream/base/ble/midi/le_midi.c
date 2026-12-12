@@ -90,6 +90,9 @@ static const char gap_device_name[] = "FM-1";
 #define CCC_SET(h, att, v) att_set_ccc_config((att), (v))
 #endif
 static volatile hci_con_handle_t con_handle;
+/* A link handle is an identifier, not a boolean. Keep readiness separate
+ * from both its numeric value and the phone's MIDI subscription. */
+static volatile u8 server_linked;
 static u8 adv_data[ADV_RSP_PACKET_MAX], scan_rsp_data[ADV_RSP_PACKET_MAX];
 static u8 ble_work_state, adv_ctrl_en;
 static OS_MUTEX mutex;
@@ -119,7 +122,7 @@ static void send_request_connect_parameter(u8 table_index)
 {
     const struct conn_update_param_t *param = &connection_param_table[table_index];
     log_info("update_request:-%d-%d-%d-%d-\n", param->interval_min, param->interval_max, param->latency, param->timeout);
-    if (con_handle)
+    if (server_linked)
         ble_op_conn_param_request(con_handle, (void *)param);
 }
 static void check_connetion_updata_deal(void)
@@ -197,11 +200,11 @@ static int mc_ready(void) { return mc_handle && mc_value && mc_state == 4; }
 #else
 static int mc_ready(void) { return 0; }
 #endif
-static int periph_ready(void) { return con_handle && CCC_GET(con_handle, H_CCC); }
+static int periph_ready(void) { return server_linked && (CCC_GET(con_handle, H_CCC) & 1); }
 int ble_midi_connected(void) { return periph_ready() || mc_ready(); }
 int ble_midi_peripheral_connected(void) { return periph_ready(); }
-int ble_midi_peripheral_linked(void) { return con_handle != 0; }   /* listening or not yet */
-static u32 remain_max;
+int ble_midi_peripheral_linked(void) { return server_linked; }   /* listening or not yet */
+static u32 last_notify_ms;
 static u16 send_mtu = 20;                        /* ATT payload: 23 - 3 until the exchange says more */
 int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
 {
@@ -214,9 +217,8 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
     int i;
     if (!ble_midi_connected() || n <= 0)
         return 0;
-    /* one notification in the stack at a time: the radio sends about one a connection interval, so
-     * what piles up meanwhile goes together in the next one (with its own timestamps) instead of as a
-     * queue of small ones that each wait for a slot */
+    /* Use the current ATT budget. Waiting for the largest free-space value
+     * ever seen can stall indefinitely after a buffer size change. */
 #if BLE_MIDI_CENTRAL
     {   /* both links take it or neither (each has its own buffer in the multi-link stack) */
         u32 r1 = 0xFFFFFFFFu, r2 = 0xFFFFFFFFu;
@@ -229,9 +231,10 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
 #else
     ble_op_att_get_remain(&remain);
 #endif
-    if (remain > remain_max)
-        remain_max = remain;
-    if (remain < remain_max || remain < 8u)
+    if (remain < 8u) return 0;
+    /* Batch a busy link briefly. A busy stack rejects SEND without consuming
+     * the queued events, and the next poll can try again. */
+    if (remain < ATT_SEND_CBUF_SIZE / 2u && shim_ms() - last_notify_ms < 4u)
         return 0;
     t0 = tp = ms[0] & 0x1FFFu;
     buf[len++] = (u8)(0x80 | ((t0 >> 7) & 0x3F));
@@ -253,7 +256,7 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
             m[k++] = (u8)(pkts[i] >> 16);
             m[k++] = (u8)(pkts[i] >> 24);
         }
-        if (len + k > send_mtu || len + k > sizeof buf)
+        if (len + k > send_mtu || len + k > sizeof buf || len + k > remain)
             break;
         memcpy(buf + len, m, k);
         len += k;
@@ -267,6 +270,7 @@ int ble_midi_send_many(const uint32_t *pkts, const uint16_t *ms, int n)
     if (mc_ready())
         SEND(mc_handle, mc_value, buf, len, ATT_OP_WRITE_WITHOUT_RESPOND);
 #endif
+    last_notify_ms = shim_ms();
     return i;
 }
 
@@ -303,7 +307,8 @@ static int att_write_callback(hci_con_handle_t connection_handle, uint16_t att_h
 {
     switch (att_handle) {
     case H_CCC:
-        if (offset || !buffer || buffer_size != 2 || buffer[1] || buffer[0] > 1) break;
+        if (!server_linked || connection_handle != con_handle || offset || !buffer ||
+            buffer_size != 2 || buffer[1] || buffer[0] > 1) break;
         CCC_SET(connection_handle, att_handle, buffer[0]);
         log_info("ccc %02x\n", buffer[0]);
         if (buffer[0]) {
@@ -312,7 +317,7 @@ static int att_write_callback(hci_con_handle_t connection_handle, uint16_t att_h
         }
         break;
     case H_MIDI:
-        if (buffer && !offset && buffer_size >= 2)
+        if (server_linked && connection_handle == con_handle && buffer && !offset && buffer_size >= 2)
             midi_parse(buffer, buffer_size);
         break;
     }
@@ -598,7 +603,7 @@ static void advertisements_setup_init(void)
 static int set_adv_enable(void *priv, u32 en)
 {
     ble_state_e next_state = en ? BLE_ST_ADV : BLE_ST_IDLE, cur_state;
-    if ((!adv_ctrl_en && en) || (en && con_handle))
+    if ((!adv_ctrl_en && en) || (en && server_linked))
         return APP_BLE_OPERATION_ERROR;
     cur_state = get_ble_work_state();
     switch (cur_state) {
@@ -623,12 +628,13 @@ static void server_profile_start(u16 handle)
 {
     /* A new central may have a smaller MTU or a different stack budget. */
     send_mtu = 20;
-    remain_max = 0;
+    last_notify_ms = shim_ms() - 12u;
 #if BLE_MIDI_CENTRAL
     ble_op_multi_att_send_conn_handle(handle, 0, ROLE_SERVER);
 #else
     ble_op_att_send_init(handle, att_ram_buffer, ATT_RAM_BUFSIZE, ATT_LOCAL_MTU_SIZE);
 #endif
+    server_linked = 1;
     set_ble_work_state(BLE_ST_CONNECT);
 }
 static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size)
@@ -677,8 +683,9 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
         }
         break;
     case HCI_EVENT_DISCONNECTION_COMPLETE:
-        if (little_endian_read_16(packet, 3) != con_handle)
+        if (!server_linked || little_endian_read_16(packet, 3) != con_handle)
             break;
+        server_linked = 0;
         printf("computer: disconnected %x\n", packet[5]);
 #if BLE_MIDI_CENTRAL
         multi_att_clear_ccc_config(con_handle);
@@ -817,7 +824,7 @@ void ble_midi_enable(int on)
 void bt_ble_exit(void)
 {
     os_mutex_pend(&mutex, 0);
-    if (con_handle) {
+    if (server_linked) {
         adv_ctrl_en = 0;
         ble_op_disconnect(con_handle);
     } else {

@@ -16,6 +16,10 @@ void ctl_send(uint32_t pkt, uint32_t to)
     uint32_t f = 0;
     if (!in_tick)
         f = plat_lock();
+    /* Keep pad hits and their releases, pedal and panic on Koala's
+     * dedicated sample channel. Layout changes release keys first. */
+    if (PADS && ((pkt >> 8) & 0xFFu) < 0xF0u && !(pkt & 0x0F00u))
+        pkt |= 9u << 8;
     if (to & (TO_USB | TO_BLE))
         plat_midi_send(pkt, to & (TO_USB | TO_BLE));
     if (!in_tick)
@@ -49,7 +53,7 @@ void app_splash(void)
     cv_begin(240,96,RGB(9,11,23));
     noct_center(120,13,&FONT_M,"AFTERGLOW",AG_ACCENT[PAGE_GEN]);
     noct_center(120,47,&FONT_XS,"MIDI / FL STUDIO + LIVE",K_DIM);
-    noct_center(120,72,&FONT_XS,"NOCT 0.9.5",K_TEXT);cv_blit(0,144);
+    noct_center(120,72,&FONT_XS,"NOCT 0.9.6",K_TEXT);cv_blit(0,144);
 }
 
 #ifdef PLAT_HOST

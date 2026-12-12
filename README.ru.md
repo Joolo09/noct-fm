@@ -83,10 +83,10 @@ controller*, в Live — *MIDI Map*).
 
 1. На FM-1 нажми **GLO**, поверни **PRESET** на шаг вправо до **LINK**. K1 включает Bluetooth, K2 выбирает **KOALA**. Нажми **HOME**.
 2. В Koala открой **Settings → MIDI → Bluetooth MIDI → Connect → FM-1**. Подтверди разрешения и запросы сопряжения. На FM-1 жди **BLE MIDI READY**. Для USB используй один вход FM-1 без параллельного подключения Bluetooth к тому же приложению.
-3. Для прямого запуска пэдов выключи **Use MIDI mapping**, поставь **MIDI Channel 1** и **MIDI Note Offset 36**. Загрузи звук на A1. Первая белая клавиша должна показать 36 в MIDI Devices. Белые клавиши слева направо играют 16 пэдов. Чёрные в этой раскладке молчат. **OCT−/+** меняет банк A–D на FM-1, диапазон нот 36–99. После загрузки всегда выбран A.
-4. Удержание **HOME** переключает PADS и KEYS, как и K4 на LINK. **SEL** и **ARP** возвращают клавиатуру. Чтобы запомнить режим, останови воспроизведение, отпусти клавиши, подожди секунду после поворота ручки и нажми **SAVE**.
+3. На LINK выбери ручкой K4 **LIVE 10** и нажми HOME. В Koala выключи **Use MIDI mapping**, выставь **MIDI Channel** на **10**, **Keyboard Mode MIDI Channel** на **1** и **MIDI Note Offset** на **36**. Если доступен пункт **Same pad mapping for all banks**, выключи его. Отключи **MIDI can record pads**, чтобы случайно не включить запись на пустой пэд. Выйди из режима клавиатуры, открой **SAMPLE** и загрузи разные звуки на A1 и A2. Проверь в MIDI Devices, что первые две белые клавиши отправляют ноты 36 и 37.
+4. Каждая из 16 белых клавиш запускает свой пэд. Чёрные клавиши молчат. **SEL / ARP / SEQ / EDIT** выбирают банки A–D. Можно также использовать **OCT−/+** или **ALGORITHM**. Меняется диапазон нот на FM-1 (36–99), экран приложения может остаться прежним. Для игры мелодий удерживай **HOME** от 0,6 с или выбери **KEYS 1** ручкой K4 на LINK. Чтобы запомнить раскладку, останови воспроизведение, отпусти клавиши, подожди секунду после поворота ручки и нажми **SAVE**. При запуске выбран банк A.
 5. Если FM-1 должен задавать темп, включи **LINK → K3 SEND** и **MIDI Clock → RECEIVE** в Koala. Выключи Ableton Link и OpenSL на Android. PLAY отправляет Start/Stop. Для обратной синхронизации выбери K3 OFF, SYNC AUTO и Koala SEND. При потере Clock позиция сохраняется до возобновления потока или Stop.
-6. Для ручных назначений включи **Map MIDI**. K1–4 на HOME отправляют CC24–27, REC и FX — CC28 и CC29 на канале 1. При включённом маппинге может потребоваться назначить также пэды.
+6. Для ручных назначений включи **Map MIDI**. K1–4 на HOME отправляют CC24–27, REC и FX — CC28 и CC29 на канале 10 в LIVE и на канале 1 в KEYS. Старые назначения с канала 1 для LIVE нужно привязать заново. При включённом маппинге может потребоваться назначить также пэды.
 
 См. [настройки Koala](https://manual.koalasampler.com/mobile/8-settings/) и [подключение Android](https://koalasampler.com/help/android/bluetooth-midi-controller-isnt-working-on-android.html). На реальном телефоне совместимость пока не проверена.
 
@@ -130,7 +130,7 @@ MIDI-приложениях. В Koala Sampler включи MIDI-вход от FM
 | **STYLE** | Аккорды: hold, pulse, offbeat, broken | Окраска: трезвучия, 7, add9, sus2, микс | Диапазон 1–3 окт | Характер мелодии (AUTO + 13) |
 | **ARP** | Сетка | Порядок (7) | Октавы | Длина ноты |
 | **SYNC** | Clock: auto, internal, external | BPM | Velocity; ниже 1 — по нажатию | Выход генератора: канал 1 / split |
-| **LINK** | Bluetooth вкл / выкл | DAW / APPS / KOALA | Выход clock | Канал ручек или PADS / KEYS |
+| **LINK** | Bluetooth вкл / выкл | DAW / APPS / KOALA | Выход clock | Канал ручек или LIVE 10 / KEYS 1 |
 
 | Кнопка | Действие |
 | --- | --- |
@@ -188,7 +188,7 @@ MIDI-приложениях. В Koala Sampler включи MIDI-вход от FM
 
 ## Безопасность и восстановление
 
-- В 0.9.5 загрузчик, код OTA и границы разделов остались прежними.
+- В 0.9.6 загрузчик, код OTA и границы разделов остались прежними.
 - Во flash пишется только по нажатию SAVE. Неизвестные или повреждённые настройки заменяются значениями по
   умолчанию.
 - В коде Bluetooth изменены обработка пакетов, переподключение и очередь MIDI. Если запуск Bluetooth когда-нибудь упадёт, fm1-base
@@ -211,8 +211,8 @@ for t in tests/test_*.py; do python3 "$t"; done  # сценарные тесты
 firmware/app/build/host/noct-usb_host tests/noct.ctl test-output
 node tests/installer.test.mjs
 python tools/emulator.py --port 8766            # интерактивный эмулятор: http://127.0.0.1:8766/
-sh build.sh --release 0.9.5                     # образ устройства, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
-sh build.sh --no-ble --release 0.9.5            # образ только с USB
+sh build.sh --release 0.9.6                     # образ устройства, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
+sh build.sh --no-ble --release 0.9.6            # образ только с USB
 ```
 
 - Прошивка: [`firmware/app`](firmware/app) — `composer.c` (генератор), `midi_engine.c` (clock, арпеджиатор),

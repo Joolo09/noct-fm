@@ -28,3 +28,8 @@ it without checking.
 - The 16 white key indices come from PLAT_WHITE_KEYS in upstream/base/include/plat.h. The KOALA bank mapping 36–99 is an application choice, tested in the host simulator.
 - BLE-MIDI codec and TX queue run in a C fixture with a simulated notification transport (tests/test_koala.py). The actual GATT subscription, reconnection, throughput, handset latency and Koala playback on hardware remain **UNKNOWN**.
 - The bundled update loader identifies as ota-FM-1_900 and advertises Felucca Update (upstream/base/bsp/loader/loader.c). Physical recovery remains **UNKNOWN**.
+
+## 0.9.6 verification scope
+
+- Host tests cover all 64 pads on MIDI channel 10, held bank buttons, layout changes, panic and rapid pad hits. KOALA LIVE changes the transmitted note range locally and does not control the app screen.
+- The C fixture models a zero connection handle, notification readiness, a reduced ATT budget and link loss with a pending release and an unsent hit. Actual delivery, pairing, latency, Koala playback and recovery on hardware remain **UNKNOWN**.

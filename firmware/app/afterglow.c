@@ -282,21 +282,26 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
     char text[64],*p;
     ag_world(now,accent);
     if(page==PAGE_DAW && KOALA){
-        cv_text(9,5,&FONT_M,"KOALA",K_TEXT);
+        cv_text(9,5,&FONT_M,PADS?"LIVE":"KOALA",K_TEXT);
+        if(PADS)cv_text(72,10,&FONT_XS,"CH 10",K_MINT);
         cv_text(10,33,&FONT_XS,plat_ble_connected()?"BLE MIDI READY":ble_text(),plat_ble_connected()?K_MINT:accent);
         if(PADS){
-            p=put_s(text,"BANK ");*p++=(char)('A'+ui.pad_bank);*p=0;
-            cv_text(9,50,&FONT_B,text,K_HOT);
-            p=put_u(put_s(text,"NOTES "),36u+16u*ui.pad_bank);
-            put_u(put_s(p," - "),51u+16u*ui.pad_bank);
-            cv_text(10,70,&FONT_XS,text,K_TEXT);
-            cv_text(10,86,&FONT_XS,"OCT -/+  BANK",K_DIM);
+            uint16_t tint=BANK_COLOR[ui.pad_bank];
+            text[0]=(char)('A'+ui.pad_bank);text[1]=0;
+            p=put_s(text+1,ui.last_pad?"":" / 16 PADS");
+            if(ui.last_pad){
+                p=put_u(p,ui.last_pad);
+                put_u(put_s(p,"  MIDI "),35u+16u*ui.pad_bank+ui.last_pad);
+            }
+            cv_text(9,51,&FONT_B,text,tint);
+            cv_text(10,73,&FONT_XS,"KOALA / SAMPLE",K_TEXT);
+            cv_text(10,88,&FONT_XS,"OFFSET 36",K_DIM);
             for(int i=0;i<16;i++){
                 int x=128+26*(i%4),y=78-24*(i/4);
                 int active=ui_sounding(36+16*ui.pad_bank+i);
                 uint32_t age=now-ui.pad_at[i];
                 unsigned fade=active?230u:ui.pad_at[i] && age<300u?180u-age*3u/5u:0;
-                ag_panel(x,y,23,21,ag_mix(RGB(23,27,48),K_MINT,fade),active?K_TEXT:accent);
+                ag_panel(x,y,23,21,ag_mix(RGB(23,27,48),tint,fade),active?K_TEXT:tint);
                 put_u(text,i+1);noct_center(x+11,y+4,&FONT_XS,text,fade>110u?K_BG:K_TEXT);
             }
         }else{
@@ -362,7 +367,7 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
         cv_text(9,72,&FONT_XS,text,K_DIM);
     }else if(page==PAGE_LINK){
         /* USB and Bluetooth side by side, and what the FM-1 sends for the chosen host */
-        int usb=lit(PORT_USB,0)||lit(PORT_USB,1),bt=FM1B_BLE && (lit(PORT_BLE,0)||lit(PORT_BLE,1));
+        int usb=lit(PORT_USB,0)||lit(PORT_USB,1);
         int bt_on=FM1B_BLE && !proj.ble_off,bt_conn=bt_on && plat_ble_connected();
         cv_text(9,4,&FONT_XS,"LINK  /  USB + BLUETOOTH",accent);
         ag_panel(8,20,108,46,RGB(13,19,33),usb?K_MINT:ag_mix(RGB(40,44,66),accent,60));
@@ -370,7 +375,7 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
         ag_disc(104,31,4,usb?K_MINT:RGB(45,47,72));
         ag_panel(124,20,108,46,RGB(13,19,33),bt_conn?K_MINT:bt_on?accent:RGB(40,44,66));
         cv_text(132,24,&FONT_B,"BLUETOOTH",K_TEXT);cv_text(132,44,&FONT_XS,ble_text(),bt_conn?K_MINT:bt_on?accent:K_DIM);
-        {int pulse=bt_on && !bt_conn && (now/400u)%2u;ag_disc(222,31,4,bt||bt_conn?K_MINT:pulse?accent:RGB(45,47,72));}
+        {int pulse=bt_on && !bt_conn && (now/400u)%2u;ag_disc(222,31,4,bt_conn?K_MINT:pulse?accent:RGB(45,47,72));}
         {
             /* what the radio log says: advice, then the log line itself (to report a problem) */
             const char *raw;int code;char line[40];
@@ -379,7 +384,7 @@ static void ag_scene(uint32_t now,int page,uint16_t accent)
             for(;raw[i] && i<37;i++)line[i]=raw[i];
             line[i]=0;
             cv_text(9,72,&FONT_XS,hint,bt_conn?K_MINT:code>=0||plat_ble_state()==BLE_FAILED?K_HOT:K_TEXT);
-            cv_text(9,86,&FONT_XS,KOALA && bt_conn?"KOALA: CH 1 / NOTE OFFSET 36":line[0]?line:proj.host_mode?"APPS: MIDI START/STOP":"DAW: FL STUDIO / LIVE SCRIPTS",K_DIM);
+            cv_text(9,86,&FONT_XS,PADS && bt_conn?"LIVE: CH 10 / KEYBOARD: CH 1":line[0]?line:proj.host_mode?"APPS: MIDI START/STOP":"DAW: FL STUDIO / LIVE SCRIPTS",K_DIM);
         }
     }else{
         ag_clock(accent);cv_text(9,4,&FONT_XS,"CLOCK / ORBIT",accent);
@@ -401,8 +406,8 @@ static void noct_draw(void)
     cv_begin(240,144,RGB(9,11,23));
     /* Header: name, USB activity, BPM, the beat, unsaved changes, recording and the transport. */
     cv_text(8,1,&FONT_B,"NOCT",K_TEXT);cv_text(53,3,&FONT_XS,"FM",accent);
-    cv_rect(75,4,3,3,lit(PORT_USB,1)||(FM1B_BLE&&lit(PORT_BLE,1))?K_MINT:RGB(45,47,72));
-    cv_rect(75,10,3,3,lit(PORT_USB,0)||(FM1B_BLE&&lit(PORT_BLE,0))?K_HOT:RGB(45,47,72));
+    cv_rect(75,4,3,3,lit(PORT_USB,1)||(FM1B_BLE&&plat_ble_connected()&&lit(PORT_BLE,1))?K_MINT:RGB(45,47,72));
+    cv_rect(75,10,3,3,lit(PORT_USB,0)||(FM1B_BLE&&plat_ble_connected()&&lit(PORT_BLE,0))?K_HOT:RGB(45,47,72));
     if(FM1B_BLE && !proj.ble_off){
         /* Bluetooth: steady when a device is connected, blinking while it waits to be paired */
         int conn=plat_ble_connected();
@@ -425,8 +430,16 @@ static void noct_draw(void)
     noct_center(206,2,&FONT_XS,status,accent);if(noct_recording)ag_disc(174,8,2,K_HOT);
     static const char *const tabs[5]={"DAW","CHRD","GEN","ARP","SYNC"};
     int selected=page==PAGE_DAW?0:page==PAGE_CHORD?1:page==PAGE_ARP?3:page==PAGE_SYNC||page==PAGE_LINK?4:2;
+    static const char *const live_tabs[5]={"A SEL","B ARP","C SEQ","D EDIT","LINK"};
+    if(PADS)selected=page==PAGE_DAW?ui.pad_bank:4;
     for(int i=0;i<5;i++){
         int x=8+i*45;
+        if(PADS){
+            uint16_t c=i<4?BANK_COLOR[i]:accent;
+            ag_panel(x,20,43,16,i==selected?ag_mix(K_BG,c,55):K_PANEL,i==selected?c:K_LINE);
+            noct_center(x+21,21,&FONT_XS,i==4 && page==PAGE_SYNC?"SYNC":live_tabs[i],i==selected?c:K_DIM);
+            continue;
+        }
         ag_panel(x,20,43,16,i==selected?ag_mix(RGB(16,20,36),accent,34):RGB(12,14,28),i==selected?accent:RGB(26,28,48));
         noct_center(x+21,21,&FONT_XS,i==0 && KOALA?"KOALA":tabs[i],i==selected?K_TEXT:RGB(116,122,153));
         if(i==1)cv_rect(x+36,26,3,3,!PADS && CHORD_ON?K_MINT:RGB(45,47,72));
@@ -458,7 +471,7 @@ static void noct_draw(void)
         noct_center(120,81,&FONT_XS,ui.message,K_TEXT);
     }else{
         if(waiting_clock() && arp_engine.have_clock)put_s(text,"CLOCK LOST / WAITING FOR SYNC");
-        else if(page==PAGE_DAW && KOALA)put_s(text,PADS?"16 WHITE KEYS / HOLD HOME: KEYS":"HOLD HOME: PADS");
+        else if(page==PAGE_DAW && KOALA)put_s(text,PADS?"WHITE KEYS: PADS / OCT: BANK":"HOLD HOME: LIVE PADS");
         else if(generator.pending)put_s(text,"NEXT BAR / HOME: DAW");
         else if(page==PAGE_GEN)put_s(text,"ALGO: PHRASES  EDIT: NEW SEED");
         else if(page==PAGE_FEEL)put_s(text,"SEQ: RUN/STOP  SEQ+EDIT: UNDO");

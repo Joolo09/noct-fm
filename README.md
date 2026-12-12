@@ -82,10 +82,10 @@ advertises as **"FM-1"**; switch it on or off on the **LINK** page (K1) and SAVE
 
 1. Press **GLO**, turn **PRESET** one step right to **LINK**, enable Bluetooth with K1, choose **KOALA** with K2 and press **HOME**.
 2. In Koala use **Settings → MIDI → Bluetooth MIDI → Connect → FM-1**. Accept permission and pairing prompts. Wait for **BLE MIDI READY**. For USB use just one MIDI input to avoid duplicate notes.
-3. Turn **Use MIDI mapping** off, choose **MIDI Channel 1** and **MIDI Note Offset 36**. Load a sample on A1. The leftmost white key should show note 36 in MIDI Devices. The 16 white keys trigger pads in sequence. Black keys are silent. **OCT−/+** changes the local bank A–D (36–99). Boot starts in A.
-4. Hold **HOME** or turn LINK K4 to switch PADS / KEYS. SEL and ARP return to KEYS. To persist the mode, stop, release keys, wait a second after turning a knob and press SAVE.
+3. Set LINK K4 to **LIVE 10** and tap HOME. In Koala turn **Use MIDI mapping** off, set **MIDI Channel** to **10**, **Keyboard Mode MIDI Channel** to **1** and **MIDI Note Offset** to **36**. Disable **Same pad mapping for all banks** if shown. Disable **MIDI can record pads** to protect empty pads. Exit keyboard mode and open **SAMPLE**. Load different sounds on A1 and A2. The first two white keys should send notes 36 and 37 in MIDI Devices.
+4. The 16 white keys trigger individual pads. Black keys are silent. Select banks A–D with **SEL / ARP / SEQ / EDIT**, **OCT−/+** or **ALGORITHM**. These change the outgoing notes (36–99) locally. The app can stay on its current screen. Hold **HOME** for 0.6 s or use LINK K4 to switch to **KEYS 1** for melodic playing. To persist the layout, stop, release keys, wait a second after turning a knob and press **SAVE**. Boot starts in A.
 5. For optional sync from the FM-1, set LINK K3 SEND and Koala MIDI Clock RECEIVE. Disable Ableton Link and Android OpenSL. PLAY sends Start/Stop. To follow Koala use K3 OFF, SYNC AUTO and Koala SEND. Clock loss holds the position until pulses resume or Stop arrives.
-6. With MIDI Learn, HOME knobs send CC24–27 and REC / FX send CC28 / CC29 on channel 1. Custom mapping may require assigning pads as well.
+6. With MIDI Learn, HOME knobs send CC24–27 and REC / FX send CC28 / CC29 on channel 10 in LIVE and channel 1 in KEYS. Relearn any older channel 1 mappings for LIVE. Custom mapping may require assigning pads as well.
 
 See [Koala settings](https://manual.koalasampler.com/mobile/8-settings/) and [Android pairing](https://koalasampler.com/help/android/bluetooth-midi-controller-isnt-working-on-android.html). Physical phone compatibility remains unverified.
 
@@ -129,7 +129,7 @@ knobs to the DAW. Nothing on a settings page sends CC.
 | **STYLE** | Chords: hold, pulse, offbeat, broken | Colour: triads, 7ths, add9, sus2, mixed | Range 1–3 oct | Melody character (AUTO + 13) |
 | **ARP** | Rate | Order (7) | Octaves | Gate |
 | **SYNC** | Clock: auto, internal, external | BPM | Velocity; below 1 = sensed | Generator out: ch 1 / split |
-| **LINK** | Bluetooth on / off | DAW / APPS / KOALA | Clock out | Knob channel or PADS / KEYS |
+| **LINK** | Bluetooth on / off | DAW / APPS / KOALA | Clock out | Knob channel or LIVE 10 / KEYS 1 |
 
 | Button | Action |
 | --- | --- |
@@ -188,7 +188,7 @@ For the widest variety: COMPOSE K4 → AUTO, STYLE K2 → MIXED, STYLE K4 → AU
 
 ## Safety and recovery
 
-- 0.9.5 leaves the bootloader, OTA code on the device and partition boundaries unchanged.
+- 0.9.6 leaves the bootloader, OTA code on the device and partition boundaries unchanged.
 - Flash is written only when you press SAVE. Unknown or invalid settings fall back to defaults.
 - NOCT modifies BLE packet handling, reconnects and queueing. If a Bluetooth start ever crashes, fm1-base keeps
   Bluetooth off at the next boot, and two crashes while starting bring up a safe mode. A USB-only image is built
@@ -210,8 +210,8 @@ for t in tests/test_*.py; do python3 "$t"; done  # scenario tests on the real C 
 firmware/app/build/host/noct-usb_host tests/noct.ctl test-output
 node tests/installer.test.mjs
 python tools/emulator.py --port 8766            # interactive emulator at http://127.0.0.1:8766/
-sh build.sh --release 0.9.5                     # device image, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
-sh build.sh --no-ble --release 0.9.5            # USB-only image
+sh build.sh --release 0.9.6                     # device image, USB + Bluetooth (JieLi pi32v2 toolchain, AC79 SDK)
+sh build.sh --no-ble --release 0.9.6            # USB-only image
 ```
 
 - Firmware: [`firmware/app`](firmware/app) — `composer.c` (generator), `midi_engine.c` (clock, arp),
